@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DocAgent</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div><strong>DocAgent</strong><span>Assistant documentaire multi-agents</span></div>
+  </div>
+  <div class="header-right">
+    <label class="switch" title="Masque emails, téléphones et IBAN avant l'envoi au LLM">
+      <input type="checkbox" id="rgpd" checked><span class="track"></span> Mode RGPD
+    </label>
+  </div>
+</header>
+
+<main>
+  <!-- ======== Document ======== -->
+  <section class="card doc-pane">
+    <div class="pane-head">
+      <div class="tabs" id="doc-tabs">
+        <button data-view="edit" class="active">Texte</button>
+        <button data-view="diff">Modifications <span id="diff-count" class="count">0</span></button>
+      </div>
+      <div class="actions">
+        <label class="btn ghost">Importer<input type="file" id="file" accept=".txt,.md,.pdf,.docx" hidden></label>
+        <button class="btn ghost" id="load-demo">Exemple</button>
+        <button class="btn primary" id="analyze">Analyser</button>
+      </div>
+    </div>
+    <textarea id="editor" spellcheck="false" placeholder="Colle ton texte ici ou importe un document (PDF, DOCX, TXT)…"></textarea>
+    <div id="diff-view" class="diff-view hidden"></div>
+    <div class="pane-foot">
+      <span></span>
+      <div class="export">Exporter
+        <button data-fmt="pdf">PDF</button><button data-fmt="docx">DOCX</button>
+        <button data-fmt="md">MD</button><button data-fmt="json">JSON</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======== Agents + résultats ======== -->
+  <section class="side">
+    <div class="card overview">
+      <div class="score-ring">
+        <svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" class="ring-bg"/><circle cx="60" cy="60" r="50" class="ring" id="ring"/></svg>
+        <div class="score-num"><b id="score">–</b><small>qualité</small></div>
+      </div>
+      <div class="bars" id="bars"></div>
+      <ol class="timeline" id="timeline"></ol>
+      <div id="error-box" class="error-box hidden"></div>
+    </div>
+
+    <div class="card results">
+      <div class="tabs" id="side-tabs">
+        <button data-tab="corrections" class="active">Corrections <span class="count" id="c-count">0</span></button>
+        <button data-tab="issues">Cohérence <span class="count" id="i-count">0</span></button>
+        <button data-tab="structure">Structure</button>
+        <button data-tab="synthese">Synthèse</button>
+        <button data-tab="chat">Assistant</button>
+      </div>
+      <div class="tab-body" id="tab-corrections"></div>
+      <div class="tab-body hidden" id="tab-issues"></div>
+      <div class="tab-body hidden" id="tab-structure"></div>
+      <div class="tab-body hidden" id="tab-synthese"></div>
+      <div class="tab-body hidden chat" id="tab-chat">
+        <div id="messages" class="messages"></div>
+        <div class="chips" id="chips"></div>
+        <form id="chat-form"><input id="chat-input" placeholder="Ex : reformule l'introduction de façon plus professionnelle" autocomplete="off"><button class="btn primary">Envoyer</button></form>
+      </div>
+    </div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
