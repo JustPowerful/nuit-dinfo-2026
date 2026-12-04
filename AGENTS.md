@@ -120,6 +120,8 @@ Do not add fields that the scene depends on. Anything presentational (gallery, e
     - Blackjack: four-deck shoe, pays 3:2, dealer stands on 17, double down allowed.
     - Clicking a table walks the visitor to it, then `SceneCallbacks.onCasino(game)` opens the panel. The coin counter shows in the HUD once coins are on.
   - `roomAt`/`nearestRoom`/`BOUNDS` include it, so routes and the room tab work there. Not a gallery: no exhibits, not in `GALLERIES`.
+- `app/mascot-skins.ts`: Chachou's wardrobe. `SKINS` is the catalogue (classic is free; then Deal With It shades 50, Top Banana 120, Site Foreman hard hat 250, Grand Wizard hat and star wand 450, Black Tie tuxedo 700, Solid Gold 1200). `createSkins(parts)` builds every accessory hidden on the mascot and `apply(id)` shows one: headwear hides the chachia, gold swaps the clay material, the tuxedo blackens the arms, the wand rides in the right hand.
+  - `app/wardrobe.tsx` is the shop, opened from the coin counter. `Museum` holds `skin` and the owned list (not persisted) and passes `SceneView.skin`; the scene calls `mascot.setSkin`, and Chachou says the skin's line.
 - `app/mascot-voice.ts`: Chachou's WebAudio voice: `babble(text)` (a chirp per syllable), `giggle()`, `footstep()`. It's unlocked on the first user gesture (`armVoice`).
   - The mascot babbles when a bubble appears; repeated "Follow me!" refreshes are silent, and speech synthesis still says "Follow me". It pitter-patters while walking, and on hover it grows ×1.18 and says "Click me!".
   - The chat babbles each reply.

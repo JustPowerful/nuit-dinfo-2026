@@ -149,3 +149,24 @@
 @keyframes deal{from{opacity:0;transform:translateY(-10px) rotate(-6deg)}to{opacity:1;transform:none}}
 @media(max-width:560px){.coin-counter{top:auto;bottom:250px;left:15px}.casino-panel{top:auto;bottom:40px;left:15px;right:15px;width:auto;transform:none;max-height:calc(100dvh - 180px)}.chip{width:38px;height:38px}}
 @media(prefers-reduced-motion:reduce){.coin-pop,.playing-card,.casino-panel{animation:none}}
+
+/* --- Chachou's wardrobe --- */
+.wardrobe-launch{margin-left:6px;border:1px solid #e2b04a88;background:#e2b04a22;color:#ffd65a;font:700 9px var(--sans);letter-spacing:.08em;text-transform:uppercase;padding:6px 8px;cursor:pointer}
+.wardrobe-launch:hover,.wardrobe-launch[aria-expanded="true"]{background:#e2b04a44}
+.wardrobe{position:absolute;z-index:6;top:140px;left:4.1%;width:min(380px,calc(100vw - 30px));max-height:calc(100dvh - 200px);overflow-y:auto;padding:16px 18px;background:linear-gradient(160deg,#2a0a12f5,#14070cf5);border:1px solid #e2b04a99;box-shadow:0 0 0 1px #0007,0 20px 60px #000b;color:#f6ead8;animation:inspect-in .25s ease-out}
+.wardrobe header{display:flex;align-items:center;gap:12px;padding-bottom:12px;border-bottom:1px solid #e2b04a44}
+.wardrobe header small{display:block;font-size:7px;letter-spacing:.16em;color:#d9c2a2}
+.wardrobe header b{display:block;font:italic 700 21px Georgia,serif;color:#ffd65a;margin-top:3px}
+.wardrobe ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
+.wardrobe li{display:flex;align-items:center;gap:11px;padding:9px 10px;border:1px solid #ffffff18;background:#ffffff08}
+.wardrobe li.wearing{border-color:#ffd65a;background:#e2b04a1f}
+.wardrobe li.locked{opacity:.62}
+.skin-icon{flex:none;width:38px;height:38px;display:grid;place-items:center;font-size:22px;border-radius:50%;background:#d9775733;border:1px solid #d9775766}
+.skin-copy{flex:1;min-width:0}.skin-copy b{display:block;font:15px var(--serif);font-weight:400;color:#f6ead8}.skin-copy small{display:block;font-size:10px;line-height:1.4;color:#d9c2a2;margin-top:2px}
+.skin-action{flex:none;display:flex;align-items:center;gap:5px;border:0;padding:8px 10px;background:#f6ead8;color:#1d0e05;font:700 11px var(--sans);letter-spacing:.04em;cursor:pointer}
+.skin-action.buy{background:#e2b04a}.skin-action:hover:not(:disabled){filter:brightness(1.1)}.skin-action:disabled{opacity:.5;cursor:not-allowed}
+.skin-action .coin-icon{width:12px;height:12px}
+.skin-state{flex:none;font:700 9px var(--sans);letter-spacing:.12em;color:#ffd65a}
+.wardrobe-note{margin:12px 0 0;font-size:10px;line-height:1.5;color:#bfa98c}
+@media(max-width:560px){.wardrobe{top:auto;bottom:40px;left:15px;right:15px;width:auto;max-height:calc(100dvh - 180px)}}
+@media(prefers-reduced-motion:reduce){.wardrobe{animation:none}}

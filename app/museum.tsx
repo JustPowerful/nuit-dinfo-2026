@@ -9,6 +9,8 @@ import { createMuseum, type GuideRequest, type RouletteRequest, type SceneCallba
 import CasinoPanel from "./casino-games";
 import type { CasinoGame } from "./casino-tables";
 import type { SlotResult } from "./slot-machine";
+import Wardrobe from "./wardrobe";
+import type { SkinId } from "./mascot-skins";
 import MascotChat from "./mascot-chat";
 import MuseumLoader from "./components/museum-loader";
 
@@ -21,9 +23,9 @@ function MuseumScene({ exhibits, onSelect, onDeselect, onRoom, onMove, onMascot,
   const bubble = useRef<HTMLDivElement>(null);
   const viewRef = useRef<SceneView>(view);
   const callbacks = useRef<SceneCallbacks>({ onSelect, onDeselect, onRoom, onMove, onMascot, onNearest, onLoad, onUnlock, onSlot, onCasino });
-  const { year, category, era, travel, selectedId, guide, active, roulette } = view;
+  const { year, category, era, travel, selectedId, guide, active, roulette, skin } = view;
 
-  useEffect(() => { viewRef.current = { year, category, era, travel, selectedId, guide, active, roulette }; }, [year, category, era, travel, selectedId, guide, active, roulette]);
+  useEffect(() => { viewRef.current = { year, category, era, travel, selectedId, guide, active, roulette, skin }; }, [year, category, era, travel, selectedId, guide, active, roulette, skin]);
   useEffect(() => { callbacks.current = { onSelect, onDeselect, onRoom, onMove, onMascot, onNearest, onLoad, onUnlock, onSlot, onCasino }; }, [onSelect, onDeselect, onRoom, onMove, onMascot, onNearest, onLoad, onUnlock, onSlot, onCasino]);
   useEffect(() => {
     const root = host.current;
@@ -88,6 +90,16 @@ export default function Museum({ exhibits }: { exhibits: Exhibit[] }) {
   const [casino, setCasino] = useState<CasinoGame | null>(null);
   const [roulette, setRoulette] = useState<RouletteRequest>({ pocket: "0", n: 0 });
   const onCasino = useCallback((game: CasinoGame) => setCasino(game), []);
+  // Chachou's wardrobe: skins bought with coins (the classic one is free).
+  const [skin, setSkin] = useState<SkinId>("classic");
+  const [ownedSkins, setOwnedSkins] = useState<SkinId[]>(["classic"]);
+  const [wardrobeOpen, setWardrobeOpen] = useState(false);
+  const buySkin = useCallback((id: SkinId, price: number) => {
+    if ((coins ?? 0) < price) return;
+    addCoins(-price);
+    setOwnedSkins((owned) => (owned.includes(id) ? owned : [...owned, id]));
+    setSkin(id);
+  }, [addCoins, coins]);
 
   const ordered = useMemo(() => [...exhibits].sort((a, b) => a.makingYear - b.makingYear), [exhibits]);
   const categories = useMemo(() => [ALL_CATEGORIES, ...Array.from(new Set(ordered.map((item) => item.category))).sort()], [ordered]);
@@ -145,7 +157,7 @@ export default function Museum({ exhibits }: { exhibits: Exhibit[] }) {
   const focused = hasMoved || selected !== null;
 
   return <main className={chatOpen ? "museum-world with-chat" : "museum-world"}>
-    <MuseumScene exhibits={ordered} year={year} category={category} era={era} travel={travel} selectedId={selected?.id ?? null} guide={guide} active={entered} roulette={roulette}
+    <MuseumScene exhibits={ordered} year={year} category={category} era={era} travel={travel} selectedId={selected?.id ?? null} guide={guide} active={entered} roulette={roulette} skin={skin}
       onSelect={select} onDeselect={deselect} onRoom={setCurrentRoom} onMove={markMoved} onMascot={openChat} onNearest={onNearest} onLoad={onLoad} onUnlock={onUnlock} onSlot={onSlot} onCasino={onCasino} />
     <div className="world-vignette" />
 
@@ -235,7 +247,10 @@ export default function Museum({ exhibits }: { exhibits: Exhibit[] }) {
     {coins !== null && <div className="coin-counter" role="status" aria-label={`${coins} coins`}>
       <i className="coin-icon" aria-hidden="true" /><b>{coins}</b><small>COINS</small>
       {coinPop.n > 0 && <span key={coinPop.n} className="coin-pop">+{coinPop.amount}</span>}
+      <button className="wardrobe-launch" onClick={() => setWardrobeOpen((open) => !open)} aria-expanded={wardrobeOpen}>Chachou&apos;s wardrobe</button>
     </div>}
+
+    {wardrobeOpen && coins !== null && <Wardrobe coins={coins} skin={skin} owned={ownedSkins} onBuy={buySkin} onWear={setSkin} onClose={() => setWardrobeOpen(false)} />}
 
     {casino && <CasinoPanel game={casino} coins={coins ?? 0} onCoins={addCoins} onClose={() => setCasino(null)}
       onRouletteSpin={(pocket) => setRoulette((previous) => ({ pocket, n: previous.n + 1 }))} />}

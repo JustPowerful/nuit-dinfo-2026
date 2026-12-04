@@ -17,6 +17,7 @@ import * as T from "./textures";
 import { createMascot } from "./mascot";
 import { createSlotMachine, type SlotResult } from "./slot-machine";
 import { createCasinoTables, type CasinoGame } from "./casino-tables";
+import type { SkinId } from "./mascot-skins";
 
 /* ------------------------------------------------------------------ */
 /* Architecture constants                                              */
@@ -198,7 +199,9 @@ export type GuideRequest = { id: string; n: number };
 /** `active` is false while the loading screen covers the museum: keys don't walk the visitor yet. */
 /** A roulette spin from the roulette panel: the 3D wheel lands on `pocket`; bumping `n` spins again. */
 export type RouletteRequest = { pocket: string; n: number };
-export type SceneView = { year: number; category: string; era: Era; travel: Travel; selectedId: string | null; guide: GuideRequest; active: boolean; roulette: RouletteRequest };
+export type SceneView = { year: number; category: string; era: Era; travel: Travel; selectedId: string | null; guide: GuideRequest; active: boolean; roulette: RouletteRequest;
+  /** Chachou's current skin from the wardrobe. */
+  skin: SkinId };
 export type SceneCallbacks = {
   onSelect: (id: string) => void; onDeselect: () => void; onRoom: (room: number) => void; onMove: () => void;
   /** The visitor clicked the mascot. */
@@ -1033,6 +1036,7 @@ export function createMuseum(root: HTMLElement, options: {
   let lastTravel = getView().travel.n;
   let lastGuide = getView().guide.n;
   let lastRoulette = getView().roulette.n;
+  let lastSkin: SkinId | null = null;
   let lastNearest: string | null = null;
   let wasActive = false;
   let lastSelected: string | null = null;
@@ -1049,6 +1053,7 @@ export function createMuseum(root: HTMLElement, options: {
 
     // Requests from the HUD.
     if (state.travel.n !== lastTravel) { lastTravel = state.travel.n; spinOnArrival = false; gameOnArrival = null; guideTo(roomPose(state.travel.room)); }
+    if (state.skin !== lastSkin) { mascot.setSkin(state.skin, lastSkin !== null); lastSkin = state.skin; }
     if (state.roulette.n !== lastRoulette) { lastRoulette = state.roulette.n; casino.spinRoulette(state.roulette.pocket, time); }
     if (state.guide.n !== lastGuide) {
       lastGuide = state.guide.n;

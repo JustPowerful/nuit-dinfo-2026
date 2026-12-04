@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import * as T from "./textures";
 import { armVoice, babble, footstep, giggle } from "./mascot-voice";
+import { createSkins, skinById, type SkinId } from "./mascot-skins";
 
 type Vec = THREE.Vector3;
 
@@ -73,13 +74,16 @@ function build() {
   shadow.position.y = .006; shadow.scale.set(1, 1, .75); group.add(shadow);
 
   group.traverse((node) => { if (node instanceof THREE.Mesh && node !== shadow) node.castShadow = false; });
-  return { group, body, arms, legs, eyes, tassel, shadow };
+  const clayMeshes: THREE.Mesh[] = [];
+  body.traverse((node) => { if (node instanceof THREE.Mesh && node.material === clay) clayMeshes.push(node); });
+  return { group, body, arms, legs, eyes, tassel, shadow, hat, clay, clayMeshes, size: { W, H, D, LEG } };
 }
 
 export function createMascot(host: MascotHost) {
   const { scene, camera } = host;
   const parts = build();
   const { group } = parts;
+  const skins = createSkins(parts);
 
   // While it rides along with the camera it is drawn in its own pass on top, so walls never cut it.
   const overlay = new THREE.Scene();
@@ -221,6 +225,7 @@ export function createMascot(host: MascotHost) {
     parts.eyes.forEach((eye) => { eye.scale.y = blink; });
     parts.tassel.rotation.z = Math.sin(time * 2.6) * .18 + (moving ? Math.sin(stride) * .15 : 0);
     parts.tassel.rotation.x = Math.sin(time * 1.9) * .12;
+    skins.update(time);
     parts.body.position.y = hop + (moving ? Math.abs(Math.sin(stride)) * .025 : 0);
     parts.shadow.visible = mode === "walk";
 
@@ -271,7 +276,15 @@ export function createMascot(host: MascotHost) {
       node.geometry.dispose();
       (Array.isArray(node.material) ? node.material : [node.material]).forEach((m: THREE.Material) => { if (!seen.has(m)) { seen.add(m); m.dispose(); } });
     });
+    skins.dispose(); parts.clay.dispose();
     if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+  };
+
+  /** Puts on a skin from the wardrobe; Chachou shows it off with its line. */
+  const setSkin = (id: SkinId, announce = true) => {
+    if (id === skins.current()) return;
+    skins.apply(id, clock);
+    if (announce) { say(skinById(id).line, 4.5, clock); giggle(); }
   };
 
   /** Pointer over the mascot: it grows a little and asks to be clicked. */
@@ -281,5 +294,5 @@ export function createMascot(host: MascotHost) {
     if (on && mode === "companion") { say("Click me!", 1.8, clock, false); giggle(); }
   };
 
-  return { update, guide, hit, hover, renderOverlay, compile, dispose, isGuiding: () => mode === "drop" || mode === "walk", say: (text: string, seconds = 4) => say(text, seconds, clock) };
+  return { update, guide, hit, hover, setSkin, renderOverlay, compile, dispose, isGuiding: () => mode === "drop" || mode === "walk", say: (text: string, seconds = 4) => say(text, seconds, clock) };
 }
