@@ -170,13 +170,16 @@ function mergeStatic(root: THREE.Object3D) {
 export type Travel = { room: number; n: number };
 /** A request for the mascot to lead the visitor to an exhibit; bumping `n` starts a new walk. */
 export type GuideRequest = { id: string; n: number };
-export type SceneView = { year: number; category: string; era: Era; travel: Travel; selectedId: string | null; guide: GuideRequest };
+/** `active` is false while the loading screen covers the museum: keys don't walk the visitor yet. */
+export type SceneView = { year: number; category: string; era: Era; travel: Travel; selectedId: string | null; guide: GuideRequest; active: boolean };
 export type SceneCallbacks = {
   onSelect: (id: string) => void; onDeselect: () => void; onRoom: (room: number) => void; onMove: () => void;
   /** The visitor clicked the mascot. */
   onMascot: () => void;
   /** The exhibit closest to the visitor (within a few metres) changed. */
   onNearest: (id: string | null) => void;
+  /** Loading progress from 0 to 1 with a short label; 1 means the first frame is on screen and models are in. */
+  onLoad: (progress: number, label: string) => void;
 };
 
 type Rect = { x0: number; x1: number; z0: number; z1: number };
@@ -196,6 +199,20 @@ export function createMuseum(root: HTMLElement, options: {
   const { exhibits, getView, callbacks, tip, bubble } = options;
   let disposed = false;
   const lowPower = window.matchMedia("(pointer: coarse)").matches;
+
+  /* Loading progress ----------------------------------------------- */
+  const loading = { models: new Map<string, number>(), compiled: false, firstFrame: false, done: false, label: "Building the galleries" };
+  const reportLoad = () => {
+    if (loading.done) return;
+    const models = loading.models.size ? [...loading.models.values()].reduce((a, b) => a + b, 0) / loading.models.size : 1;
+    const ready = loading.compiled && loading.firstFrame && models >= 1;
+    const progress = ready ? 1 : .15 + (loading.compiled ? .45 : 0) + models * .3 + (loading.firstFrame ? .05 : 0);
+    if (ready) loading.done = true;
+    callbacks().onLoad(Math.min(progress, ready ? 1 : .97), ready ? "The museum is open" : loading.label);
+  };
+  // Never keep visitors waiting on a slow model file: it simply pops in later.
+  const loadTimeout = window.setTimeout(() => { loading.models.forEach((_, url) => loading.models.set(url, 1)); reportLoad(); }, 15000);
+
 
   /* Renderer --------------------------------------------------------- */
   const scene = new THREE.Scene();
@@ -543,8 +560,11 @@ export function createMuseum(root: HTMLElement, options: {
   items.forEach((item) => {
     const url = item.exhibit.model3D;
     if (!url) return;
+    loading.models.set(url, 0);
+    const settle = () => { loading.models.set(url, 1); reportLoad(); };
     loader.load(url, (gltf) => {
       if (disposed) { disposeTree(gltf.scene); return; }
+      settle();
       const model = gltf.scene;
       const bounds = new THREE.Box3().setFromObject(model);
       const size = bounds.getSize(new THREE.Vector3());
@@ -564,7 +584,9 @@ export function createMuseum(root: HTMLElement, options: {
       item.ghost = makeGhost(item, galleryFor(item.exhibit.makingYear));
       applied = "";
       renderer.shadowMap.needsUpdate = true;
-    }, undefined, () => { /* keep the procedural model when a file cannot be loaded */ });
+    }, (event) => {
+      if (event.total) { loading.models.set(url, Math.min(.95, event.loaded / event.total)); loading.label = "Unpacking the archive's models"; reportLoad(); }
+    }, settle /* keep the procedural model when a file cannot be loaded */);
   });
 
   // A soft follow-spot marks the object being inspected.
@@ -682,6 +704,7 @@ export function createMuseum(root: HTMLElement, options: {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target;
     if (target instanceof HTMLInputElement && target.type === "text") return; // typing in the chat
+    if (!getView().active) return; // the loading screen is still up
     if ((target instanceof HTMLInputElement || target instanceof HTMLSelectElement) && event.code.startsWith("Arrow")) return;
     if (target instanceof HTMLTextAreaElement || !MOVE_KEYS.includes(event.code)) return;
     keys.add(event.code);
@@ -792,6 +815,7 @@ export function createMuseum(root: HTMLElement, options: {
   let lastTravel = getView().travel.n;
   let lastGuide = getView().guide.n;
   let lastNearest: string | null = null;
+  let wasActive = false;
   let lastSelected: string | null = null;
   let lastRoom = -2;
   let reportedMove = false;
@@ -896,13 +920,20 @@ export function createMuseum(root: HTMLElement, options: {
     }
     followSpot.intensity += ((selected ? 40 : 0) - followSpot.intensity) * .08;
 
+    if (state.active && !wasActive) { wasActive = true; mascot.say("Marhba! Click me to chat.", 6); }
     mascot.update(delta, time);
     composer.render(delta);
     mascot.renderOverlay(renderer);
+    if (!loading.firstFrame) { loading.firstFrame = true; loading.label = "Opening the doors"; reportLoad(); }
   };
   // Compile every shader up front (in parallel where the browser supports it) before the first frame,
   // so the page never freezes mid-walk on a new material.
-  renderer.compileAsync(scene, camera).catch(() => undefined).then(() => mascot.compile(renderer)).finally(() => { if (!disposed) animate(); });
+  loading.label = "Compiling the light"; reportLoad();
+  renderer.compileAsync(scene, camera).catch(() => undefined).then(() => mascot.compile(renderer)).finally(() => {
+    if (disposed) return;
+    loading.compiled = true; loading.label = "Opening the doors"; reportLoad();
+    animate();
+  });
 
   const resize = () => {
     const width = root.clientWidth, height = Math.max(root.clientHeight, 1);
@@ -915,6 +946,7 @@ export function createMuseum(root: HTMLElement, options: {
 
   return () => {
     disposed = true;
+    window.clearTimeout(loadTimeout);
     timer.dispose();
     cancelAnimationFrame(raf); observer.disconnect();
     window.removeEventListener("keydown", onKeyDown);

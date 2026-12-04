@@ -103,6 +103,10 @@ Do not add fields that the scene depends on. Anything presentational (gallery, e
   - Environment variables: `OPENAI_API_KEY` is required for AI answers. `OPENAI_BASE_URL` is optional (e.g. `https://integrate.api.nvidia.com/v1`; unset means api.openai.com). `OPENAI_MODEL` is optional and defaults to `gpt-5-mini`; a non-OpenAI provider needs its own model id, e.g. `nvidia/...`.
   - Without a key, or when the API fails, a keyword-based offline mode still guides ("surprise me", "show me X", "something from 2035"), explains exhibits, and introduces the mascot. The response then carries `offline: true`.
   - Put keys in `.env.local`, which is git-ignored. Never send the key to the client.
+- `app/components/museum-loader.tsx`: the loading screen. It renders the interactive `CoffeeLoader` (`app/components/coffee-loader.tsx` and `coffee/`; the Litha coffee machine) with a museum progress card on top.
+  - Progress comes from `SceneCallbacks.onLoad(progress, label)`. `createMuseum` reports: building, compiling shaders, GLTF download progress, and the first frame. It reaches 1 only when shaders are compiled, the first frame has rendered and the models are in, or after a 15 s cap so a slow model can't block entry.
+  - It never skips itself: when ready, the visitor must press "Enter the museum" (focused automatically). The loader then fades out and unmounts to free its WebGL context.
+  - `Museum` sets `SceneView.active` once the visitor enters; until then keys don't walk or switch rooms. `MuseumScene` starts building after a 450 ms delay so the loader paints first, because the build blocks the main thread.
 - `app/globals.css`: HUD styling and responsive layouts, at 850px and 560px.
 - `app/layout.tsx`: site metadata and fonts.
 - `public/models/ingenuity-mars-helicopter.glb`: NASA's Ingenuity model (credit "NASA/JPL-Caltech", from science.nasa.gov/3d-resources; no NASA endorsement implied), used by `exhibit-011`.

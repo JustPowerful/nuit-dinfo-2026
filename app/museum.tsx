@@ -7,23 +7,30 @@ import {
 } from "./collection";
 import { createMuseum, type GuideRequest, type SceneCallbacks, type SceneView, type Travel } from "./museum-scene";
 import MascotChat from "./mascot-chat";
+import MuseumLoader from "./components/museum-loader";
 
 type SceneProps = SceneView & SceneCallbacks & { exhibits: Exhibit[] };
 
 /** Mounts the Three.js museum once per exhibit list; React state reaches its render loop through refs. */
-function MuseumScene({ exhibits, onSelect, onDeselect, onRoom, onMove, onMascot, onNearest, ...view }: SceneProps) {
+function MuseumScene({ exhibits, onSelect, onDeselect, onRoom, onMove, onMascot, onNearest, onLoad, ...view }: SceneProps) {
   const host = useRef<HTMLDivElement>(null);
   const tip = useRef<HTMLDivElement>(null);
   const bubble = useRef<HTMLDivElement>(null);
   const viewRef = useRef<SceneView>(view);
-  const callbacks = useRef<SceneCallbacks>({ onSelect, onDeselect, onRoom, onMove, onMascot, onNearest });
-  const { year, category, era, travel, selectedId, guide } = view;
+  const callbacks = useRef<SceneCallbacks>({ onSelect, onDeselect, onRoom, onMove, onMascot, onNearest, onLoad });
+  const { year, category, era, travel, selectedId, guide, active } = view;
 
-  useEffect(() => { viewRef.current = { year, category, era, travel, selectedId, guide }; }, [year, category, era, travel, selectedId, guide]);
-  useEffect(() => { callbacks.current = { onSelect, onDeselect, onRoom, onMove, onMascot, onNearest }; }, [onSelect, onDeselect, onRoom, onMove, onMascot, onNearest]);
+  useEffect(() => { viewRef.current = { year, category, era, travel, selectedId, guide, active }; }, [year, category, era, travel, selectedId, guide, active]);
+  useEffect(() => { callbacks.current = { onSelect, onDeselect, onRoom, onMove, onMascot, onNearest, onLoad }; }, [onSelect, onDeselect, onRoom, onMove, onMascot, onNearest, onLoad]);
   useEffect(() => {
-    if (!host.current) return;
-    return createMuseum(host.current, { exhibits, getView: () => viewRef.current, callbacks: () => callbacks.current, tip: () => tip.current, bubble: () => bubble.current });
+    const root = host.current;
+    if (!root) return;
+    // Building the scene blocks the main thread for a moment: let the loading screen paint first.
+    let dispose: (() => void) | undefined;
+    const timer = window.setTimeout(() => {
+      dispose = createMuseum(root, { exhibits, getView: () => viewRef.current, callbacks: () => callbacks.current, tip: () => tip.current, bubble: () => bubble.current });
+    }, 450);
+    return () => { window.clearTimeout(timer); dispose?.(); };
   }, [exhibits]);
 
   return <div ref={host} className="world-canvas" role="application" aria-label="First-person Three.js museum. Walk with W A S D or the arrow keys, hold Shift to run, drag to look around, click the floor to walk there, and click an object to inspect it.">
@@ -58,6 +65,9 @@ export default function Museum({ exhibits }: { exhibits: Exhibit[] }) {
   const [chatOpen, setChatOpen] = useState(false);
   const [guide, setGuide] = useState<GuideRequest>({ id: "", n: 0 });
   const nearest = useRef<string | null>(null);
+  const [load, setLoad] = useState({ progress: 0, label: "Opening the archive" });
+  const [entered, setEntered] = useState(false);
+  const onLoad = useCallback((progress: number, label: string) => setLoad({ progress, label }), []);
 
   const ordered = useMemo(() => [...exhibits].sort((a, b) => a.makingYear - b.makingYear), [exhibits]);
   const categories = useMemo(() => [ALL_CATEGORIES, ...Array.from(new Set(ordered.map((item) => item.category))).sort()], [ordered]);
@@ -90,7 +100,7 @@ export default function Museum({ exhibits }: { exhibits: Exhibit[] }) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
+      if (!entered || event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
       if (event.key === "Escape") { setSelectedId(null); setChatOpen(false); }
       else if (selectedIndex >= 0 && (event.key === "]" || event.key === "[")) {
         select(visible[(selectedIndex + (event.key === "]" ? 1 : -1) + visible.length) % visible.length].id);
@@ -99,7 +109,7 @@ export default function Museum({ exhibits }: { exhibits: Exhibit[] }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goTo, select, selectedIndex, visible]);
+  }, [entered, goTo, select, selectedIndex, visible]);
 
   const tabs = [
     ...GALLERIES.map((gallery, index) => ({
@@ -112,8 +122,8 @@ export default function Museum({ exhibits }: { exhibits: Exhibit[] }) {
   const focused = hasMoved || selected !== null;
 
   return <main className={chatOpen ? "museum-world with-chat" : "museum-world"}>
-    <MuseumScene exhibits={ordered} year={year} category={category} era={era} travel={travel} selectedId={selected?.id ?? null} guide={guide}
-      onSelect={select} onDeselect={deselect} onRoom={setCurrentRoom} onMove={markMoved} onMascot={openChat} onNearest={onNearest} />
+    <MuseumScene exhibits={ordered} year={year} category={category} era={era} travel={travel} selectedId={selected?.id ?? null} guide={guide} active={entered}
+      onSelect={select} onDeselect={deselect} onRoom={setCurrentRoom} onMove={markMoved} onMascot={openChat} onNearest={onNearest} onLoad={onLoad} />
     <div className="world-vignette" />
 
     <header className="hud-header">
@@ -194,6 +204,8 @@ export default function Museum({ exhibits }: { exhibits: Exhibit[] }) {
 
     {!chatOpen && <button className="mascot-launch" onClick={openChat}>Ask Chachou, the guide</button>}
     <MascotChat open={chatOpen} onClose={() => setChatOpen(false)} context={chatContext} onGuide={followGuide} />
+
+    <MuseumLoader progress={load.progress} label={load.label} onEnter={() => setEntered(true)} />
 
     <footer className="world-footer">
       <span>THE TOMORROW ARCHIVE <i /> {ordered.length} OBJECTS ON LOAN FROM TIME</span>
