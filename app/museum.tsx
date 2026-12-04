@@ -1,0 +1,183 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  ALL_CATEGORIES, FIRST_YEAR, GALLERIES, LAST_YEAR, PRESENT_YEAR,
+  galleryFor, isProjected, matchesFilters, type Era, type Exhibit,
+} from "./collection";
+import { createMuseum, type SceneCallbacks, type SceneView, type Travel } from "./museum-scene";
+
+type SceneProps = SceneView & SceneCallbacks & { exhibits: Exhibit[] };
+
+/** Mounts the Three.js museum once per exhibit list; React state reaches its render loop through refs. */
+function MuseumScene({ exhibits, onSelect, onDeselect, onRoom, onMove, ...view }: SceneProps) {
+  const host = useRef<HTMLDivElement>(null);
+  const tip = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<SceneView>(view);
+  const callbacks = useRef<SceneCallbacks>({ onSelect, onDeselect, onRoom, onMove });
+  const { year, category, era, travel, selectedId } = view;
+
+  useEffect(() => { viewRef.current = { year, category, era, travel, selectedId }; }, [year, category, era, travel, selectedId]);
+  useEffect(() => { callbacks.current = { onSelect, onDeselect, onRoom, onMove }; }, [onSelect, onDeselect, onRoom, onMove]);
+  useEffect(() => {
+    if (!host.current) return;
+    return createMuseum(host.current, { exhibits, getView: () => viewRef.current, callbacks: () => callbacks.current, tip: () => tip.current });
+  }, [exhibits]);
+
+  return <div ref={host} className="world-canvas" role="application" aria-label="First-person Three.js museum. Walk with W A S D or the arrow keys, hold Shift to run, drag to look around, click the floor to walk there, and click an object to inspect it.">
+    <div ref={tip} className="hover-tip" aria-hidden="true" />
+    <i className="reticle" aria-hidden="true" />
+  </div>;
+}
+
+/* ------------------------------------------------------------------ */
+/* Heads-up display                                                    */
+/* ------------------------------------------------------------------ */
+
+function Arrow() { return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 5l7 7-7 7" /></svg>; }
+
+const ERAS: { value: Era; label: string }[] = [
+  { value: "all", label: "Every object" },
+  { value: "archived", label: "Archived · real" },
+  { value: "projected", label: "Projected · speculative" },
+];
+
+const pad = (value: number) => String(value).padStart(2, "0");
+
+export default function Museum({ exhibits }: { exhibits: Exhibit[] }) {
+  const [year, setYear] = useState(LAST_YEAR);
+  const [category, setCategory] = useState(ALL_CATEGORIES);
+  const [era, setEra] = useState<Era>("all");
+  const [travel, setTravel] = useState<Travel>({ room: 0, n: 0 });
+  const [currentRoom, setCurrentRoom] = useState(-1);
+  const [hasMoved, setHasMoved] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const ordered = useMemo(() => [...exhibits].sort((a, b) => a.makingYear - b.makingYear), [exhibits]);
+  const categories = useMemo(() => [ALL_CATEGORIES, ...Array.from(new Set(ordered.map((item) => item.category))).sort()], [ordered]);
+  const visible = useMemo(() => ordered.filter((item) => matchesFilters(item, category, era) && item.makingYear <= year), [ordered, category, era, year]);
+  const selected = visible.find((item) => item.id === selectedId) ?? null;
+  const selectedIndex = selected ? visible.indexOf(selected) : -1;
+
+  const select = useCallback((id: string) => { setSelectedId(id); setHasMoved(true); }, []);
+  const deselect = useCallback(() => setSelectedId(null), []);
+  const markMoved = useCallback(() => setHasMoved(true), []);
+  const goTo = useCallback((room: number) => {
+    setSelectedId(null);
+    setHasMoved(true);
+    setTravel((previous) => ({ room, n: previous.n + 1 }));
+  }, []);
+  const neighbour = (from: number, direction: number) => visible[(from + direction + visible.length) % visible.length];
+  const step = (direction: number) => { if (selectedIndex >= 0) select(neighbour(selectedIndex, direction).id); };
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
+      if (event.key === "Escape") setSelectedId(null);
+      else if (selectedIndex >= 0 && (event.key === "]" || event.key === "[")) {
+        select(visible[(selectedIndex + (event.key === "]" ? 1 : -1) + visible.length) % visible.length].id);
+      }
+      else if (/^[1-3]$/.test(event.key)) goTo(Number(event.key) - 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [goTo, select, selectedIndex, visible]);
+
+  const tabs = [
+    ...GALLERIES.map((gallery, index) => ({
+      index, name: gallery.name.replace(/^The /, ""), years: `${gallery.from} — ${gallery.to}`,
+      count: visible.filter((item) => galleryFor(item.makingYear) === index).length,
+    })),
+  ];
+  const progress = (year - FIRST_YEAR) / (LAST_YEAR - FIRST_YEAR) * 100;
+  const presentAt = (PRESENT_YEAR - FIRST_YEAR) / (LAST_YEAR - FIRST_YEAR) * 100;
+  const focused = hasMoved || selected !== null;
+
+  return <main className="museum-world">
+    <MuseumScene exhibits={ordered} year={year} category={category} era={era} travel={travel} selectedId={selected?.id ?? null}
+      onSelect={select} onDeselect={deselect} onRoom={setCurrentRoom} onMove={markMoved} />
+    <div className="world-vignette" />
+
+    <header className="hud-header">
+      <a className="world-brand" href="#top" onClick={(event) => { event.preventDefault(); goTo(0); }}>
+        <span className="world-mark"><i /><i /><i /></span>
+        <span>THE TOMORROW ARCHIVE<small>AN IMMERSIVE MUSEUM · {FIRST_YEAR}—{LAST_YEAR}</small></span>
+      </a>
+      <div className="world-status"><span className="status-dot" /> MUSEUM OPEN <i /> {pad(visible.length)} OF {pad(ordered.length)} OBJECTS IN VIEW</div>
+      <span className="sound-button">FIRST-PERSON VISIT <span>◉</span></span>
+    </header>
+
+    <aside className={focused ? "world-intro is-quiet" : "world-intro"}>
+      <span className="micro-label"><i /> A MUSEUM OF THE NEAR FUTURE</span>
+      <h1>Walk through<br />what comes <em>next.</em></h1>
+      <p>Forty years of invention under one roof. Real objects rest in glass cases; speculative ones float above a ring of light.</p>
+      <div className="intro-rule" />
+      <span className="intro-caption">{ordered.filter((item) => !isProjected(item)).length} ARCHIVED · {ordered.filter(isProjected).length} PROJECTED<br />TODAY IS {PRESENT_YEAR}</span>
+    </aside>
+
+    <nav className="room-selector" aria-label="Walk to a gallery">
+      {tabs.map((tab) => <button key={tab.index} className={currentRoom === tab.index ? "room-tab selected" : "room-tab"} onClick={() => goTo(tab.index)} aria-current={currentRoom === tab.index ? "location" : undefined}>
+        <span className="room-tab-index">{pad(tab.index + 1)}</span>
+        <span><b>{tab.name}</b><small>{tab.years} · {pad(tab.count)} OBJ.</small></span>
+        <i className="room-tab-mark" />
+      </button>)}
+    </nav>
+
+    <div className="interaction-hint"><span className="mouse-icon"><i /></span><span>WASD / ARROWS TO WALK · SHIFT TO RUN<br /><b>DRAG TO LOOK · CLICK THE FLOOR TO GO THERE</b><br /><b>CLICK AN OBJECT · KEYS 1–3 FOR ROOMS</b></span></div>
+
+    <section className="control-dock" aria-label="Exhibit selectors">
+      <div className="dock-heading">
+        <span>TRAVEL THROUGH TIME</span>
+        <b>{year}<small> CE · {year > PRESENT_YEAR ? "PROJECTED" : year === PRESENT_YEAR ? "TODAY" : "ARCHIVE"}</small></b>
+      </div>
+      <div className="time-control">
+        <span>{FIRST_YEAR}</span>
+        <div className="time-track">
+          <input type="range" min={FIRST_YEAR} max={LAST_YEAR} value={year} aria-label="Show objects made up to this year" onChange={(event) => setYear(Number(event.target.value))} style={{ "--progress": `${progress}%` } as CSSProperties} />
+          <i className="present-mark" style={{ left: `${presentAt}%` }}><small>TODAY</small></i>
+        </div>
+        <span>{LAST_YEAR}</span>
+      </div>
+      <div className="era-toggle" role="radiogroup" aria-label="Real or speculative objects">
+        {ERAS.map((option) => <button key={option.value} role="radio" aria-checked={era === option.value} className={era === option.value ? "selected" : ""} onClick={() => setEra(option.value)}>{option.label}</button>)}
+      </div>
+      <div className="dock-bottom">
+        <label htmlFor="category-select">COLLECTION</label>
+        <select id="category-select" value={category} onChange={(event) => setCategory(event.target.value)}>
+          {categories.map((item) => <option key={item}>{item}</option>)}
+        </select>
+        <span className="view-count">{pad(visible.length)} OBJECTS</span>
+      </div>
+    </section>
+
+    {selected && <aside className="artifact-inspector" aria-live="polite">
+      <button className="inspector-close" onClick={() => setSelectedId(null)} aria-label="Close exhibit details">×</button>
+      <div className={isProjected(selected) ? "inspector-kicker is-projected" : "inspector-kicker"}>
+        <span /> {isProjected(selected) ? "PROJECTED · SPECULATIVE" : "ARCHIVED · REAL"} <i /> {selected.id.toUpperCase()}
+      </div>
+      <div className="inspector-year">{selected.makingYear}<small> CE · {GALLERIES[galleryFor(selected.makingYear)].name.toUpperCase()}</small></div>
+      <h2>{selected.title}</h2>
+      {selected.image && (
+        // Remote collection images come from an arbitrary future data source.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img className="inspector-image" src={selected.image} alt={selected.title} />
+      )}
+      <p>{selected.description}</p>
+      <div className="inspector-footer">
+        <span>{selected.category.toUpperCase()}</span>
+        {selected.model3D && <a href={selected.model3D} target="_blank" rel="noreferrer">OPEN MODEL <Arrow /></a>}
+      </div>
+      <div className="inspector-nav">
+        <button onClick={() => step(-1)} aria-label="Previous object" title="[">← PREV</button>
+        <span>{pad(selectedIndex + 1)} / {pad(visible.length)}</span>
+        <button onClick={() => step(1)} aria-label="Next object" title="]">NEXT →</button>
+      </div>
+    </aside>}
+
+    <footer className="world-footer">
+      <span>THE TOMORROW ARCHIVE <i /> {ordered.length} OBJECTS ON LOAN FROM TIME</span>
+      <span>THEN <b>{FIRST_YEAR}</b> <i /> NOW <b>{PRESENT_YEAR}</b> <i /> NEXT <b>{LAST_YEAR}</b></span>
+      <span>AN OPEN COLLECTION OF WHAT MIGHT BE</span>
+    </footer>
+  </main>;
+}
