@@ -14,6 +14,7 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { GALLERIES, galleryFor, isProjected, matchesFilters, type Era, type Exhibit } from "./collection";
 import { buildExhibitModel, createPalette, makeKit } from "./exhibit-models";
 import * as T from "./textures";
+import { createMascot } from "./mascot";
 
 /* ------------------------------------------------------------------ */
 /* Architecture constants                                              */
@@ -167,8 +168,16 @@ function mergeStatic(root: THREE.Object3D) {
 /* ------------------------------------------------------------------ */
 
 export type Travel = { room: number; n: number };
-export type SceneView = { year: number; category: string; era: Era; travel: Travel; selectedId: string | null };
-export type SceneCallbacks = { onSelect: (id: string) => void; onDeselect: () => void; onRoom: (room: number) => void; onMove: () => void };
+/** A request for the mascot to lead the visitor to an exhibit; bumping `n` starts a new walk. */
+export type GuideRequest = { id: string; n: number };
+export type SceneView = { year: number; category: string; era: Era; travel: Travel; selectedId: string | null; guide: GuideRequest };
+export type SceneCallbacks = {
+  onSelect: (id: string) => void; onDeselect: () => void; onRoom: (room: number) => void; onMove: () => void;
+  /** The visitor clicked the mascot. */
+  onMascot: () => void;
+  /** The exhibit closest to the visitor (within a few metres) changed. */
+  onNearest: (id: string | null) => void;
+};
 
 type Rect = { x0: number; x1: number; z0: number; z1: number };
 type Item = {
@@ -182,8 +191,9 @@ export function createMuseum(root: HTMLElement, options: {
   getView: () => SceneView;
   callbacks: () => SceneCallbacks;
   tip: () => HTMLElement | null;
+  bubble: () => HTMLElement | null;
 }) {
-  const { exhibits, getView, callbacks, tip } = options;
+  const { exhibits, getView, callbacks, tip, bubble } = options;
   let disposed = false;
   const lowPower = window.matchMedia("(pointer: coarse)").matches;
 
@@ -638,7 +648,8 @@ export function createMuseum(root: HTMLElement, options: {
       return [c - COLUMN_GAP / 2, c + COLUMN_GAP / 2].reduce((best, value) => Math.abs(value - x) < Math.abs(best - x) ? value : best);
     };
     const a = nearestRoom(from.x), b = nearestRoom(to.x);
-    const la = lane(a, from.x), lb = lane(b, to.x);
+    // Within one room, take the aisle on the destination's side rather than the one nearest the start.
+    const la = lane(a, a === b ? (from.x + to.x) / 2 : from.x), lb = a === b ? la : lane(b, to.x);
     const raw = [from, new THREE.Vector3(la, EYE, from.z), new THREE.Vector3(la, EYE, DOOR_Z), new THREE.Vector3(lb, EYE, DOOR_Z), new THREE.Vector3(lb, EYE, to.z), to];
     return raw.filter((p, i) => i === 0 || p.distanceTo(raw[i - 1]) > .05);
   };
@@ -670,6 +681,7 @@ export function createMuseum(root: HTMLElement, options: {
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target;
+    if (target instanceof HTMLInputElement && target.type === "text") return; // typing in the chat
     if ((target instanceof HTMLInputElement || target instanceof HTMLSelectElement) && event.code.startsWith("Arrow")) return;
     if (target instanceof HTMLTextAreaElement || !MOVE_KEYS.includes(event.code)) return;
     keys.add(event.code);
@@ -680,6 +692,12 @@ export function createMuseum(root: HTMLElement, options: {
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
   window.addEventListener("blur", onBlur);
+
+  const mascot = createMascot({
+    scene, camera, environment, bubble,
+    route: (from, to) => route(new THREE.Vector3(from.x, EYE, from.z), new THREE.Vector3(to.x, EYE, to.z)),
+    blocked, playerPosition: () => player.position,
+  });
 
   // A ring that briefly marks where a click-to-walk is heading.
   const marker = new THREE.Mesh(new THREE.RingGeometry(.18, .24, 40), new THREE.MeshBasicMaterial({ color: "#bfe9d2", transparent: true, opacity: 0, depthWrite: false }));
@@ -716,6 +734,7 @@ export function createMuseum(root: HTMLElement, options: {
     canvas.style.cursor = "grab";
     if (!wasClick || guide.active) return;
     aim(event);
+    if (mascot.hit(raycaster)) { callbacks().onMascot(); return; }
     const item = pick();
     if (item) { callbacks().onSelect(item.exhibit.id); return; }
     const floor = raycaster.intersectObjects(walkable, false)[0];
@@ -741,6 +760,7 @@ export function createMuseum(root: HTMLElement, options: {
       return;
     }
     aim(event);
+    if (mascot.hit(raycaster)) { canvas.style.cursor = "pointer"; if (label) label.style.opacity = "0"; return; }
     const item = pick();
     canvas.style.cursor = item ? "pointer" : "grab";
     if (!label) return;
@@ -770,6 +790,8 @@ export function createMuseum(root: HTMLElement, options: {
   timer.connect(document);
   let raf = 0;
   let lastTravel = getView().travel.n;
+  let lastGuide = getView().guide.n;
+  let lastNearest: string | null = null;
   let lastSelected: string | null = null;
   let lastRoom = -2;
   let reportedMove = false;
@@ -784,6 +806,14 @@ export function createMuseum(root: HTMLElement, options: {
 
     // Requests from the HUD.
     if (state.travel.n !== lastTravel) { lastTravel = state.travel.n; guideTo(roomPose(state.travel.room)); }
+    if (state.guide.n !== lastGuide) {
+      lastGuide = state.guide.n;
+      const item = itemById.get(state.guide.id);
+      if (item) {
+        callbacks().onDeselect();
+        mascot.guide({ id: item.exhibit.id, title: item.exhibit.title, stand: exhibitPose(item).position, plinth: item.holder.position.clone() }, (id) => callbacks().onSelect(id));
+      }
+    }
     if (state.selectedId !== lastSelected) {
       lastSelected = state.selectedId;
       const item = state.selectedId ? itemById.get(state.selectedId) : undefined;
@@ -834,6 +864,14 @@ export function createMuseum(root: HTMLElement, options: {
     const markerMat = marker.material as THREE.MeshBasicMaterial;
     markerMat.opacity = autoWalk ? .55 + Math.sin(time * 6) * .25 : Math.max(0, markerMat.opacity - delta * 2);
 
+    let nearest: string | null = null, nearestDistance = 3.2;
+    items.forEach((item) => {
+      if (!item.content.visible) return;
+      const d = Math.hypot(player.position.x - item.holder.position.x, player.position.z - item.holder.position.z);
+      if (d < nearestDistance) { nearestDistance = d; nearest = item.exhibit.id; }
+    });
+    if (nearest !== lastNearest) { lastNearest = nearest; callbacks().onNearest(nearest); }
+
     const roomNow = roomAt(player.position.x, player.position.z);
     if (roomNow !== lastRoom) { lastRoom = roomNow; callbacks().onRoom(roomNow); }
 
@@ -858,11 +896,13 @@ export function createMuseum(root: HTMLElement, options: {
     }
     followSpot.intensity += ((selected ? 40 : 0) - followSpot.intensity) * .08;
 
+    mascot.update(delta, time);
     composer.render(delta);
+    mascot.renderOverlay(renderer);
   };
   // Compile every shader up front (in parallel where the browser supports it) before the first frame,
   // so the page never freezes mid-walk on a new material.
-  renderer.compileAsync(scene, camera).catch(() => undefined).finally(() => { if (!disposed) animate(); });
+  renderer.compileAsync(scene, camera).catch(() => undefined).then(() => mascot.compile(renderer)).finally(() => { if (!disposed) animate(); });
 
   const resize = () => {
     const width = root.clientWidth, height = Math.max(root.clientHeight, 1);
@@ -886,6 +926,7 @@ export function createMuseum(root: HTMLElement, options: {
     canvas.removeEventListener("pointermove", onPointerMove);
     canvas.removeEventListener("pointerleave", onPointerLeave);
     canvas.removeEventListener("wheel", onWheel);
+    mascot.dispose();
     disposeTree(scene);
     environment.dispose(); pmrem.dispose(); draco.dispose();
     composer.dispose();

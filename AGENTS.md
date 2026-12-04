@@ -59,6 +59,10 @@ An interactive 3D museum, built with Three.js, of inventions from 2006 to 2046. 
   - The mouse wheel changes the field of view.
   - Collisions use 2D rectangles (`solids`) for walls, the gaps between galleries, plinths and planters; only the doorways are open.
 - Guided moves (room tabs, inspecting an object) glide along a path that arcs over the walls when crossing galleries.
+- Guide mascot, **Chachou**: a terracotta voxel creature in a red Tunisian chachia. It rides along at the bottom right of the view, drawn on top of the scene so walls never hide it.
+  - Clicking it (or the hidden, focusable "Ask Chachou" button) opens a chat backed by `app/api/agent/route.ts`.
+  - When the agent decides to show something, the chat closes and the mascot drops to the floor and walks the gallery route. A "Follow me!" bubble shows the whole way, and it says "Follow me" with speech synthesis when it starts and when it stops to wait (visitor more than 3.4 m behind). Once the visitor reaches the spot, it opens that exhibit's card and climbs back to its corner.
+  - It can explain the selected or nearest exhibit, explain itself, and answer questions.
 - Inspecting: click an object to walk up to it, and a follow-spot lights it.
   - The inspector has prev/next (buttons or the `[` / `]` keys), and Escape closes it.
   - Walking more than about 5.5 m away closes it automatically.
@@ -92,6 +96,13 @@ Do not add fields that the scene depends on. Anything presentational (gallery, e
   - `mergeStatic` collapses static meshes by material to keep draw calls low; shadows render on demand (`shadowMap.needsUpdate`), so set it after changing what is visible.
   - Owns the first-person walker: collisions against `solids` (walls, glass fronts, plinths, planters; only doorways are open), guided routes through the doorways, and the pointer look/inspect/walk logic. It reports the current room and the first movement through callbacks.
 - `app/museum.tsx`: client component. `MuseumScene` mounts `createMuseum` once per exhibit list and passes React state to it through refs synced in effects. `Museum` owns the HUD state: year, category, era, selection, current room, and `travel` requests (`{ room, n }`; bumping `n` triggers a glide). Room tabs and keys `1`–`3` pick a gallery.
+- `app/mascot.ts`: framework-free `createMascot(host)`. It builds Chachou and runs its companion, drop and walk modes, the "Follow me" bubble and speech, the overlay pass (`renderOverlay`) and hit testing.
+- `app/mascot-chat.tsx`: the chat panel (client). It posts `{ messages, context: { room, year, selectedId, nearestId } }` to `/api/agent` and passes any `{ type: "guide", id }` action to `Museum`. `Museum` then resets the filters if they hide the target, and bumps `SceneView.guide` (`{ id, n }`, the same pattern as `travel`).
+- `app/api/agent/route.ts`: the POST route handler.
+  - Uses Chat Completions (`openai` SDK), not the Responses API, so any OpenAI-compatible provider works (currently NVIDIA NIM). The system message holds the catalogue and the visitor's context. There are two tools, `show_exhibit(exhibit_id)` and `show_random_exhibit(year?, from_year?, to_year?, category?, era?)`, kept to plain JSON Schema for provider compatibility. The tools run on the server, and randomness is real (not left to the model). Markdown is stripped from replies.
+  - Environment variables: `OPENAI_API_KEY` is required for AI answers. `OPENAI_BASE_URL` is optional (e.g. `https://integrate.api.nvidia.com/v1`; unset means api.openai.com). `OPENAI_MODEL` is optional and defaults to `gpt-5-mini`; a non-OpenAI provider needs its own model id, e.g. `nvidia/...`.
+  - Without a key, or when the API fails, a keyword-based offline mode still guides ("surprise me", "show me X", "something from 2035"), explains exhibits, and introduces the mascot. The response then carries `offline: true`.
+  - Put keys in `.env.local`, which is git-ignored. Never send the key to the client.
 - `app/globals.css`: HUD styling and responsive layouts, at 850px and 560px.
 - `app/layout.tsx`: site metadata and fonts.
 - `public/models/ingenuity-mars-helicopter.glb`: NASA's Ingenuity model (credit "NASA/JPL-Caltech", from science.nasa.gov/3d-resources; no NASA endorsement implied), used by `exhibit-011`.
