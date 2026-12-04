@@ -142,7 +142,7 @@ Rules:
 - Answer general questions about the exhibits, their technology and history accurately. For projected objects never claim they exist today. If you are unsure, say so.
 - Only refer to exhibits in this catalogue.
 
-Visitor right now: in ${context.room >= 0 ? GALLERIES[context.room]?.name : "a passage between galleries"}; year slider at ${context.year}.
+Visitor right now: in ${context.room >= 0 ? (GALLERIES[context.room]?.name ?? "the secret team room (unlocked by the slot machine jackpot)") : "a passage between galleries"}; year slider at ${context.year}.
 ${selected ? `Selected exhibit (card open): ${selected.id} — ${summary(selected)}.` : "No exhibit card is open."}
 ${nearest ? `Nearest exhibit: ${nearest.id} — ${summary(nearest)}.` : ""}
 

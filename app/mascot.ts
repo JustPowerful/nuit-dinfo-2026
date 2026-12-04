@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import * as T from "./textures";
+import { armVoice, babble, footstep, giggle } from "./mascot-voice";
 
 type Vec = THREE.Vector3;
 
@@ -98,7 +99,13 @@ export function createMascot(host: MascotHost) {
   let onArrive: ((id: string) => void) | null = null;
   let first = true;
 
-  const say = (text: string, seconds: number, time: number) => { bubbleText = text; bubbleUntil = time + seconds; };
+  /** Shows a speech bubble; `voice` adds the cute babble (off for silent refreshes of the same line). */
+  const say = (text: string, seconds: number, time: number, voice = true) => {
+    if (voice && (text !== bubbleText || time > bubbleUntil)) babble(text);
+    bubbleText = text; bubbleUntil = time + seconds;
+  };
+  let hovered = false, hoverScale = 1, lastFoot = 0;
+  armVoice();
   const speak = (text: string, time: number) => {
     if (time - lastSpoke < 7 || typeof window === "undefined" || !("speechSynthesis" in window)) return;
     lastSpoke = time;
@@ -130,7 +137,7 @@ export function createMascot(host: MascotHost) {
     drop = { from: pos.clone(), to: start, t: 0 };
     mode = "drop";
     scene.add(group); // walk among the exhibits, hidden by walls like everything else
-    say("Follow me!", 3.5, clock); lastSpoke = -99; speak("Follow me!", clock);
+    say("Follow me!", 3.5, clock, false); lastSpoke = -99; speak("Follow me!", clock);
   };
 
   const backToCompanion = () => {
@@ -176,12 +183,12 @@ export function createMascot(host: MascotHost) {
           say(`Here it is: ${target.title}`, 4, time);
           backToCompanion();
           onArrive?.(id);
-        } else if (time > bubbleUntil - .5) { say("Follow me! It's right here.", 3, time); speak("Follow me!", time); }
+        } else if (time > bubbleUntil - .5) { say("Follow me! It's right here.", 3, time, false); speak("Follow me!", time); }
         hop = Math.abs(Math.sin(time * 5)) * .05;
       } else if (waiting) {
         facePoint(player, 1 - Math.exp(-delta * 5));
         hop = Math.abs(Math.sin(time * 6)) * .07;
-        if (time > bubbleUntil - .5) { say("Follow me!", 3, time); speak("Follow me!", time); }
+        if (time > bubbleUntil - .5) { say("Follow me!", 3, time, false); speak("Follow me!", time); }
       } else {
         let step = WALK_SPEED * delta;
         while (step > 0 && segment < path.length) {
@@ -191,7 +198,7 @@ export function createMascot(host: MascotHost) {
         }
         pos.y = 0;
         moving = 1;
-        if (time > bubbleUntil - .3) say("Follow me!", 2, time);
+        if (time > bubbleUntil - .3) say("Follow me!", 2, time, false);
         if (segment >= path.length) {
           arrived = true;
           // Step aside so the visitor can take the spot in front of the plinth.
@@ -204,6 +211,10 @@ export function createMascot(host: MascotHost) {
 
     // Walk cycle, arm swing, blinking and the tassel's sway.
     stride += delta * (moving ? 11 : 2);
+    // Pitter-patter: a soft footstep each time a foot comes down.
+    const foot = Math.floor(stride / Math.PI);
+    if (moving && foot !== lastFoot) footstep();
+    lastFoot = foot;
     parts.legs.forEach((leg, i) => { leg.rotation.x = moving ? Math.sin(stride + (i % 2) * Math.PI) * .6 : Math.sin(time * 1.5 + i) * .08; });
     parts.arms.forEach((arm, i) => { arm.rotation.x = moving ? Math.sin(stride + i * Math.PI) * .35 : Math.sin(time * 2 + i) * .1; arm.rotation.z = waiting || arrived ? (i ? -1 : 1) * Math.abs(Math.sin(time * 7)) * .5 : 0; });
     const blink = (time % 4.2) < .12 ? .12 : 1;
@@ -215,7 +226,9 @@ export function createMascot(host: MascotHost) {
 
     group.position.copy(pos);
     group.quaternion.copy(quat);
-    group.scale.setScalar(scale.value);
+    // Hovered: grow a little, with a springy ease.
+    hoverScale += ((hovered ? 1.18 : 1) - hoverScale) * (1 - Math.exp(-delta * 12));
+    group.scale.setScalar(scale.value * hoverScale);
 
     // Speech bubble above the head.
     const label = host.bubble();
@@ -261,5 +274,12 @@ export function createMascot(host: MascotHost) {
     if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
   };
 
-  return { update, guide, hit, renderOverlay, compile, dispose, isGuiding: () => mode === "drop" || mode === "walk", say: (text: string, seconds = 4) => say(text, seconds, clock) };
+  /** Pointer over the mascot: it grows a little and asks to be clicked. */
+  const hover = (on: boolean) => {
+    if (on === hovered) return;
+    hovered = on;
+    if (on && mode === "companion") { say("Click me!", 1.8, clock, false); giggle(); }
+  };
+
+  return { update, guide, hit, hover, renderOverlay, compile, dispose, isGuiding: () => mode === "drop" || mode === "walk", say: (text: string, seconds = 4) => say(text, seconds, clock) };
 }

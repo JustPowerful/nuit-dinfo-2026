@@ -5,23 +5,26 @@ import {
   ALL_CATEGORIES, FIRST_YEAR, GALLERIES, LAST_YEAR, PRESENT_YEAR,
   galleryFor, isProjected, matchesFilters, type Era, type Exhibit,
 } from "./collection";
-import { createMuseum, type GuideRequest, type SceneCallbacks, type SceneView, type Travel } from "./museum-scene";
+import { createMuseum, type GuideRequest, type RouletteRequest, type SceneCallbacks, type SceneView, type Travel } from "./museum-scene";
+import CasinoPanel from "./casino-games";
+import type { CasinoGame } from "./casino-tables";
+import type { SlotResult } from "./slot-machine";
 import MascotChat from "./mascot-chat";
 import MuseumLoader from "./components/museum-loader";
 
 type SceneProps = SceneView & SceneCallbacks & { exhibits: Exhibit[] };
 
 /** Mounts the Three.js museum once per exhibit list; React state reaches its render loop through refs. */
-function MuseumScene({ exhibits, onSelect, onDeselect, onRoom, onMove, onMascot, onNearest, onLoad, ...view }: SceneProps) {
+function MuseumScene({ exhibits, onSelect, onDeselect, onRoom, onMove, onMascot, onNearest, onLoad, onUnlock, onSlot, onCasino, ...view }: SceneProps) {
   const host = useRef<HTMLDivElement>(null);
   const tip = useRef<HTMLDivElement>(null);
   const bubble = useRef<HTMLDivElement>(null);
   const viewRef = useRef<SceneView>(view);
-  const callbacks = useRef<SceneCallbacks>({ onSelect, onDeselect, onRoom, onMove, onMascot, onNearest, onLoad });
-  const { year, category, era, travel, selectedId, guide, active } = view;
+  const callbacks = useRef<SceneCallbacks>({ onSelect, onDeselect, onRoom, onMove, onMascot, onNearest, onLoad, onUnlock, onSlot, onCasino });
+  const { year, category, era, travel, selectedId, guide, active, roulette } = view;
 
-  useEffect(() => { viewRef.current = { year, category, era, travel, selectedId, guide, active }; }, [year, category, era, travel, selectedId, guide, active]);
-  useEffect(() => { callbacks.current = { onSelect, onDeselect, onRoom, onMove, onMascot, onNearest, onLoad }; }, [onSelect, onDeselect, onRoom, onMove, onMascot, onNearest, onLoad]);
+  useEffect(() => { viewRef.current = { year, category, era, travel, selectedId, guide, active, roulette }; }, [year, category, era, travel, selectedId, guide, active, roulette]);
+  useEffect(() => { callbacks.current = { onSelect, onDeselect, onRoom, onMove, onMascot, onNearest, onLoad, onUnlock, onSlot, onCasino }; }, [onSelect, onDeselect, onRoom, onMove, onMascot, onNearest, onLoad, onUnlock, onSlot, onCasino]);
   useEffect(() => {
     const root = host.current;
     if (!root) return;
@@ -68,6 +71,23 @@ export default function Museum({ exhibits }: { exhibits: Exhibit[] }) {
   const [load, setLoad] = useState({ progress: 0, label: "Opening the archive" });
   const [entered, setEntered] = useState(false);
   const onLoad = useCallback((progress: number, label: string) => setLoad({ progress, label }), []);
+  const [secretOpen, setSecretOpen] = useState(false);
+  const [jackpotToast, setJackpotToast] = useState(false);
+  const onUnlock = useCallback(() => { setSecretOpen(true); setJackpotToast(true); }, []);
+  // Coins switch on with the first jackpot (plus a starter bonus); later slot wins pay into them.
+  const [coins, setCoins] = useState<number | null>(null);
+  const [coinPop, setCoinPop] = useState({ amount: 0, n: 0 });
+  const addCoins = useCallback((delta: number) => {
+    setCoins((current) => Math.max(0, (current ?? 0) + delta));
+    if (delta > 0) setCoinPop((previous) => ({ amount: delta, n: previous.n + 1 }));
+  }, []);
+  const onSlot = useCallback((result: SlotResult) => {
+    if (result.jackpot && coins === null) { setCoins(100); setCoinPop((previous) => ({ amount: 100, n: previous.n + 1 })); return; }
+    if (coins !== null && result.payout) addCoins(result.payout);
+  }, [addCoins, coins]);
+  const [casino, setCasino] = useState<CasinoGame | null>(null);
+  const [roulette, setRoulette] = useState<RouletteRequest>({ pocket: "0", n: 0 });
+  const onCasino = useCallback((game: CasinoGame) => setCasino(game), []);
 
   const ordered = useMemo(() => [...exhibits].sort((a, b) => a.makingYear - b.makingYear), [exhibits]);
   const categories = useMemo(() => [ALL_CATEGORIES, ...Array.from(new Set(ordered.map((item) => item.category))).sort()], [ordered]);
@@ -105,25 +125,28 @@ export default function Museum({ exhibits }: { exhibits: Exhibit[] }) {
       else if (selectedIndex >= 0 && (event.key === "]" || event.key === "[")) {
         select(visible[(selectedIndex + (event.key === "]" ? 1 : -1) + visible.length) % visible.length].id);
       }
-      else if (/^[1-3]$/.test(event.key)) goTo(Number(event.key) - 1);
+      else if (/^[1-3]$/.test(event.key) || (secretOpen && event.key === "4")) goTo(Number(event.key) - 1);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [entered, goTo, select, selectedIndex, visible]);
+  }, [entered, goTo, secretOpen, select, selectedIndex, visible]);
 
   const tabs = [
     ...GALLERIES.map((gallery, index) => ({
       index, name: gallery.name.replace(/^The /, ""), years: `${gallery.from} — ${gallery.to}`,
       count: visible.filter((item) => galleryFor(item.makingYear) === index).length,
+      note: "",
     })),
+    // The secret room joins the selector once the slot machine has opened the vault.
+    ...(secretOpen ? [{ index: GALLERIES.length, name: "The Team", years: "SECRET ROOM", count: 0, note: "UNLOCKED" }] : []),
   ];
   const progress = (year - FIRST_YEAR) / (LAST_YEAR - FIRST_YEAR) * 100;
   const presentAt = (PRESENT_YEAR - FIRST_YEAR) / (LAST_YEAR - FIRST_YEAR) * 100;
   const focused = hasMoved || selected !== null;
 
   return <main className={chatOpen ? "museum-world with-chat" : "museum-world"}>
-    <MuseumScene exhibits={ordered} year={year} category={category} era={era} travel={travel} selectedId={selected?.id ?? null} guide={guide} active={entered}
-      onSelect={select} onDeselect={deselect} onRoom={setCurrentRoom} onMove={markMoved} onMascot={openChat} onNearest={onNearest} onLoad={onLoad} />
+    <MuseumScene exhibits={ordered} year={year} category={category} era={era} travel={travel} selectedId={selected?.id ?? null} guide={guide} active={entered} roulette={roulette}
+      onSelect={select} onDeselect={deselect} onRoom={setCurrentRoom} onMove={markMoved} onMascot={openChat} onNearest={onNearest} onLoad={onLoad} onUnlock={onUnlock} onSlot={onSlot} onCasino={onCasino} />
     <div className="world-vignette" />
 
     <header className="hud-header">
@@ -146,7 +169,7 @@ export default function Museum({ exhibits }: { exhibits: Exhibit[] }) {
     <nav className="room-selector" aria-label="Walk to a gallery">
       {tabs.map((tab) => <button key={tab.index} className={currentRoom === tab.index ? "room-tab selected" : "room-tab"} onClick={() => goTo(tab.index)} aria-current={currentRoom === tab.index ? "location" : undefined}>
         <span className="room-tab-index">{pad(tab.index + 1)}</span>
-        <span><b>{tab.name}</b><small>{tab.years} · {pad(tab.count)} OBJ.</small></span>
+        <span><b>{tab.name}</b><small>{tab.years} · {tab.note || `${pad(tab.count)} OBJ.`}</small></span>
         <i className="room-tab-mark" />
       </button>)}
     </nav>
@@ -201,6 +224,21 @@ export default function Museum({ exhibits }: { exhibits: Exhibit[] }) {
         <button onClick={() => step(1)} aria-label="Next object" title="]">NEXT →</button>
       </div>
     </aside>}
+
+    {jackpotToast && <aside className="jackpot-toast" role="status">
+      <span className="jackpot-reels" aria-hidden="true"><i>7</i><i>7</i><i>7</i></span>
+      <span><b>JACKPOT!</b><small>The vault is open and coins are on: +100 to start. Every slot win now pays, and the secret room has casino tables.</small></span>
+      <button onClick={() => { setJackpotToast(false); goTo(GALLERIES.length); }}>Take me there →</button>
+      <button className="jackpot-close" onClick={() => setJackpotToast(false)} aria-label="Dismiss">×</button>
+    </aside>}
+
+    {coins !== null && <div className="coin-counter" role="status" aria-label={`${coins} coins`}>
+      <i className="coin-icon" aria-hidden="true" /><b>{coins}</b><small>COINS</small>
+      {coinPop.n > 0 && <span key={coinPop.n} className="coin-pop">+{coinPop.amount}</span>}
+    </div>}
+
+    {casino && <CasinoPanel game={casino} coins={coins ?? 0} onCoins={addCoins} onClose={() => setCasino(null)}
+      onRouletteSpin={(pocket) => setRoulette((previous) => ({ pocket, n: previous.n + 1 }))} />}
 
     {!chatOpen && <button className="mascot-launch" onClick={openChat}>Ask Chachou, the guide</button>}
     <MascotChat open={chatOpen} onClose={() => setChatOpen(false)} context={chatContext} onGuide={followGuide} />

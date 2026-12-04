@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { babble } from "./mascot-voice";
 
 export type ChatContext = { room: number; year: number; selectedId: string | null; nearestId: string | null };
 type Message = { role: "user" | "assistant"; content: string };
@@ -38,7 +39,9 @@ export default function MascotChat({ open, onClose, context, onGuide }: {
       });
       const data: { reply?: string; action?: { type: "guide"; id: string }; offline?: boolean; error?: string } = await response.json();
       setOffline(!!data.offline);
-      setMessages((current) => [...current, { role: "assistant", content: data.reply ?? data.error ?? "Sorry, something went wrong." }]);
+      const reply = data.reply ?? data.error ?? "Sorry, something went wrong.";
+      setMessages((current) => [...current, { role: "assistant", content: reply }]);
+      babble(reply, { max: 12 }); // Chachou "says" its reply out loud, in its own little language
       if (data.action?.type === "guide") onGuide(data.action.id);
     } catch {
       setMessages((current) => [...current, { role: "assistant", content: "I can't reach the archive right now. Try again in a moment." }]);

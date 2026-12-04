@@ -15,6 +15,8 @@ import { GALLERIES, galleryFor, isProjected, matchesFilters, type Era, type Exhi
 import { buildExhibitModel, createPalette, makeKit } from "./exhibit-models";
 import * as T from "./textures";
 import { createMascot } from "./mascot";
+import { createSlotMachine, type SlotResult } from "./slot-machine";
+import { createCasinoTables, type CasinoGame } from "./casino-tables";
 
 /* ------------------------------------------------------------------ */
 /* Architecture constants                                              */
@@ -41,6 +43,11 @@ const PLAYER_R = .32;
 const WALK_SPEED = 2.6;
 const RUN_SPEED = 5.2;
 const GUIDE_SPEED = 3.2;
+
+/** The secret team room sits east of the last gallery, behind a vault door opened by the slot machine. */
+const SECRET = GALLERIES.length;
+const SECRET_H = 5.2;
+const TEAM_PHOTO = "/team/team-photo.jpg";
 
 const roomX = (index: number) => (index - (GALLERIES.length - 1) / 2) * ROOM_SPACING;
 const roomZ = (ROOM_BACK + ROOM_FRONT) / 2;
@@ -103,6 +110,24 @@ const roomTitleTexture = (index: number) => canvasTexture(1200, 190, (ctx) => {
   ctx.fillRect(70, 49, 60, 2);
   ctx.fillStyle = "#e8e6da"; ctx.font = "74px Georgia"; ctx.fillText(gallery.name, 0, 145);
   ctx.fillStyle = "#a9ad9f"; ctx.font = "26px Arial"; ctx.fillText(`${gallery.from} — ${gallery.to}`, 160, 61);
+});
+
+const teamTitleTexture = () => canvasTexture(2048, 284, (ctx) => {
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.font = "italic 900 128px Georgia, serif";
+  ctx.shadowColor = "#ff9d00"; ctx.shadowBlur = 36;
+  const g = ctx.createLinearGradient(0, 30, 0, 170); g.addColorStop(0, "#fff0b8"); g.addColorStop(1, "#e0a43a");
+  ctx.fillStyle = g; ctx.fillText("Avengers assemble!", 1024, 100);
+  ctx.shadowBlur = 0; ctx.font = "600 46px Arial, sans-serif"; ctx.fillStyle = "#f3e6cf";
+  ctx.fillText("THE  TEAM  BEHIND  THE  WORK", 1024, 225);
+});
+
+const vaultSignTexture = () => canvasTexture(768, 256, (ctx) => {
+  ctx.fillStyle = "#14090c"; ctx.fillRect(0, 0, 768, 256);
+  ctx.strokeStyle = "#d9aa4a"; ctx.lineWidth = 8; ctx.strokeRect(10, 10, 748, 236);
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.font = "900 76px Georgia, serif"; ctx.fillStyle = "#ffcf6a"; ctx.fillText("THE VAULT", 384, 100);
+  ctx.font = "600 32px Arial, sans-serif"; ctx.fillStyle = "#f0d9c0"; ctx.fillText("Fill the 3×3 with 7s to open", 384, 180);
 });
 
 const glowSprite = (inner: string, outer: string) => canvasTexture(256, 256, (ctx) => {
@@ -171,13 +196,21 @@ export type Travel = { room: number; n: number };
 /** A request for the mascot to lead the visitor to an exhibit; bumping `n` starts a new walk. */
 export type GuideRequest = { id: string; n: number };
 /** `active` is false while the loading screen covers the museum: keys don't walk the visitor yet. */
-export type SceneView = { year: number; category: string; era: Era; travel: Travel; selectedId: string | null; guide: GuideRequest; active: boolean };
+/** A roulette spin from the roulette panel: the 3D wheel lands on `pocket`; bumping `n` spins again. */
+export type RouletteRequest = { pocket: string; n: number };
+export type SceneView = { year: number; category: string; era: Era; travel: Travel; selectedId: string | null; guide: GuideRequest; active: boolean; roulette: RouletteRequest };
 export type SceneCallbacks = {
   onSelect: (id: string) => void; onDeselect: () => void; onRoom: (room: number) => void; onMove: () => void;
   /** The visitor clicked the mascot. */
   onMascot: () => void;
   /** The exhibit closest to the visitor (within a few metres) changed. */
   onNearest: (id: string | null) => void;
+  /** The slot machine hit the jackpot and the secret room's vault door is opening. */
+  onUnlock: () => void;
+  /** Every finished slot spin (payouts count once coins are active, i.e. after the first jackpot). */
+  onSlot: (result: SlotResult) => void;
+  /** The visitor sat down at a casino table in the lounge. */
+  onCasino: (game: CasinoGame) => void;
   /** Loading progress from 0 to 1 with a short label; 1 means the first frame is on screen and models are in. */
   onLoad: (progress: number, label: string) => void;
 };
@@ -377,7 +410,8 @@ export function createMuseum(root: HTMLElement, options: {
     // Side walls: solid on the outside, a doorway towards each neighbouring gallery.
     [-1, 1].forEach((side) => {
       const x = cx + side * (ROOM_W / 2);
-      const hasDoor = index + side >= 0 && index + side < GALLERIES.length;
+      // The last gallery also has a doorway east: the vault door into the secret room.
+      const hasDoor = index + side >= 0 && index + side <= SECRET;
       if (!hasDoor) { box(world, [.2, WALL_H, DEPTH], [x, WALL_H / 2, roomZ], wall); solid(x, roomZ, .2, DEPTH); return; }
       const backLen = DOOR_Z - DOOR_W / 2 - ROOM_BACK;
       const frontLen = ROOM_FRONT - (DOOR_Z + DOOR_W / 2);
@@ -463,11 +497,124 @@ export function createMuseum(root: HTMLElement, options: {
     });
   });
 
+  /* Secret room: the team behind the work ---------------------------- */
+  {
+    const cx = roomX(SECRET);
+    const velvet = textured(T.fabric("#5a0f1c", "carpet"), "#ffffff", .95, .2, [ROOM_W / 1.5, DEPTH / 1.5]);
+    const darkWall = textured(T.plaster("#2a2230", "secret-wall"), "#3a3040", .9, .05, [3, 1.6]);
+    const brass = std("#d9aa4a", .25, 1);
+    walkable.push(box(world, [ROOM_W, .2, DEPTH], [cx, -.02, roomZ], velvet));
+    box(world, [ROOM_W + .2, SECRET_H, .2], [cx, SECRET_H / 2, ROOM_BACK - .1], darkWall);
+    solid(cx, ROOM_BACK - .1, ROOM_W + .2, .2);
+    box(world, [.2, SECRET_H, DEPTH], [cx + ROOM_W / 2, SECRET_H / 2, roomZ], darkWall);
+    solid(cx + ROOM_W / 2, roomZ, .2, DEPTH);
+    // West wall with the doorway from the Living Age (the gap between them is already solid).
+    const x = cx - ROOM_W / 2, backLen = DOOR_Z - DOOR_W / 2 - ROOM_BACK, frontLen = ROOM_FRONT - (DOOR_Z + DOOR_W / 2);
+    box(world, [.2, SECRET_H, backLen], [x, SECRET_H / 2, ROOM_BACK + backLen / 2], darkWall);
+    box(world, [.2, SECRET_H, frontLen], [x, SECRET_H / 2, ROOM_FRONT - frontLen / 2], darkWall);
+    box(world, [.2, SECRET_H - DOOR_H, DOOR_W], [x, (SECRET_H + DOOR_H) / 2, DOOR_Z], darkWall);
+    [-1, 1].forEach((side) => box(world, [.24, DOOR_H, .06], [x, DOOR_H / 2, DOOR_Z + side * (DOOR_W / 2 + .03)], brass));
+    box(world, [.24, .06, DOOR_W + .12], [x, DOOR_H + .03, DOOR_Z], brass);
+    // Glass front and roof, like the galleries: the team gets the stars too.
+    box(world, [ROOM_W, SECRET_H, .03], [cx, SECRET_H / 2, ROOM_FRONT], glassPane, false);
+    solid(cx, ROOM_FRONT, ROOM_W + .2, .2);
+    for (let m = -ROOM_W / 2; m <= ROOM_W / 2 + .01; m += ROOM_W / 5) box(world, [.06, SECRET_H, .08], [cx + m, SECRET_H / 2, ROOM_FRONT], mullion);
+    box(world, [ROOM_W + .2, .03, DEPTH + .2], [cx, SECRET_H + .16, roomZ], glassPane, false);
+    for (let z = ROOM_BACK + .4; z <= ROOM_FRONT; z += 2.6) box(world, [ROOM_W + .2, .14, .14], [cx, SECRET_H + .07, z], stone);
+    const goldLed = led("#ffcf6a", 2.4);
+    [cx - ROOM_W / 2 + .11, cx + ROOM_W / 2 - .11].forEach((lx) => {
+      box(world, [.02, .02, DEPTH - .4], [lx, .1, roomZ - .1], goldLed, false);
+      box(world, [.02, .02, DEPTH - .4], [lx, SECRET_H - .12, roomZ - .1], goldLed, false);
+    });
+
+    // The photo in a gold frame, the title above it.
+    const photoW = 4.8, photoH = 3.6, photoY = 2.45, wallZ = ROOM_BACK + .02;
+    box(world, [photoW + .5, photoH + .5, .05], [cx, photoY, wallZ + .02], std("#0d0b10", .6));
+    const frameMat = std("#e2b04a", .22, 1);
+    box(world, [photoW + .3, .12, .1], [cx, photoY + photoH / 2 + .06, wallZ + .07], frameMat);
+    box(world, [photoW + .3, .12, .1], [cx, photoY - photoH / 2 - .06, wallZ + .07], frameMat);
+    [-1, 1].forEach((side) => box(world, [.12, photoH + .12, .1], [cx + side * (photoW / 2 + .09), photoY, wallZ + .07], frameMat));
+    // Unlit and slightly dimmed so the photo keeps its real colours and doesn't bloom.
+    const photoMat = new THREE.MeshBasicMaterial({ color: "#1a1a1a", toneMapped: false });
+    new THREE.TextureLoader().load(TEAM_PHOTO, (texture) => {
+      if (disposed) { texture.dispose(); return; }
+      texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      photoMat.map = texture; photoMat.color.set("#ececec"); photoMat.needsUpdate = true;
+    });
+    const photo = new THREE.Mesh(new THREE.PlaneGeometry(photoW, photoH), photoMat);
+    photo.position.set(cx, photoY, wallZ + .06); world.add(photo);
+    const title = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 1.0), new THREE.MeshBasicMaterial({ map: teamTitleTexture(), transparent: true }));
+    title.position.set(cx, photoY + photoH / 2 + .7, wallZ + .03); world.add(title);
+
+    // A velvet rope in front of the photo.
+    [-1.6, 0, 1.6].forEach((dx) => {
+      box(world, [.05, .95, .05], [cx + dx, .5, ROOM_BACK + 1.9], brass);
+      const knob = new THREE.Mesh(new THREE.SphereGeometry(.06, 16, 12), brass); knob.position.set(cx + dx, 1.0, ROOM_BACK + 1.9); world.add(knob);
+    });
+    const ropeMat = std("#8a0f1f", .6);
+    [-.8, .8].forEach((dx) => {
+      const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(cx + dx - .8, .94, ROOM_BACK + 1.9), new THREE.Vector3(cx + dx, .72, ROOM_BACK + 1.9), new THREE.Vector3(cx + dx + .8, .94, ROOM_BACK + 1.9));
+      world.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 24, .025, 8), ropeMat));
+    });
+    solid(cx, ROOM_BACK + 1.9, 3.4, .2);
+
+    const photoLight = new THREE.SpotLight("#fff1da", 30, 14, .5, .6, 1.2);
+    photoLight.position.set(cx, SECRET_H - .2, ROOM_BACK + 4.2); photoLight.target.position.set(cx, photoY, ROOM_BACK);
+    scene.add(photoLight, photoLight.target);
+    const glow = new THREE.PointLight("#ff9d4a", 8, 16, 1.6); glow.position.set(cx, 3.6, roomZ + 1); scene.add(glow);
+  }
+
   // The building floats in space: a thick slab under the galleries with a lit edge.
-  const slabW = GALLERIES.length * ROOM_SPACING;
-  box(world, [slabW, .8, DEPTH + .6], [0, -.52, roomZ], textured(T.concrete(), "#5d6664", .85, .2, [8, 3]));
-  box(world, [slabW + .04, .03, .03], [0, -.14, ROOM_FRONT + .31], led("#9fd8ff", 2), false);
-  box(world, [slabW * .96, .4, DEPTH * .8], [0, -1.1, roomZ], std("#1a1f22", .6, .5));
+  const slabW = (SECRET + 1) * ROOM_SPACING, slabX = (roomX(0) + roomX(SECRET)) / 2;
+  box(world, [slabW, .8, DEPTH + .6], [slabX, -.52, roomZ], textured(T.concrete(), "#5d6664", .85, .2, [8, 3]));
+  box(world, [slabW + .04, .03, .03], [slabX, -.14, ROOM_FRONT + .31], led("#9fd8ff", 2), false);
+  box(world, [slabW * .96, .4, DEPTH * .8], [slabX, -1.1, roomZ], std("#1a1f22", .6, .5));
+
+  /* Vault door and slot machine ---------------------------------------- */
+  const vaultX = roomX(SECRET - 1) + ROOM_W / 2;
+  const vault = new THREE.Group(); vault.position.set(vaultX, 0, DOOR_Z); scene.add(vault);
+  const vaultWheel = new THREE.Group();
+  {
+    const steel = std("#8d969c", .32, 1), darkSteel = std("#3c4247", .4, 1), brassMat = std("#d9aa4a", .25, 1);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(.1, DOOR_H - .02, DOOR_W - .02), steel);
+    door.position.y = DOOR_H / 2; door.castShadow = true; door.receiveShadow = true; vault.add(door);
+    for (let i = -2; i <= 2; i++) { const rib = new THREE.Mesh(new THREE.BoxGeometry(.012, DOOR_H - .2, .03), darkSteel); rib.position.set(-.056, DOOR_H / 2, i * .34); vault.add(rib); }
+    vaultWheel.position.set(-.09, 1.3, 0); vault.add(vaultWheel);
+    vaultWheel.add(new THREE.Mesh(new THREE.TorusGeometry(.32, .03, 12, 48).rotateY(Math.PI / 2), brassMat));
+    for (let i = 0; i < 3; i++) { const spoke = new THREE.Mesh(new THREE.CylinderGeometry(.018, .018, .64, 12), brassMat); spoke.rotation.x = i * Math.PI / 3; vaultWheel.add(spoke); }
+    vaultWheel.add(new THREE.Mesh(new THREE.CylinderGeometry(.07, .07, .06, 24).rotateZ(Math.PI / 2), brassMat));
+  }
+  // The sign stays on the wall above the doorway when the door slides away.
+  const vaultSign = new THREE.Mesh(new THREE.PlaneGeometry(1.5, .5), new THREE.MeshBasicMaterial({ map: vaultSignTexture(), transparent: true }));
+  vaultSign.position.set(vaultX - .115, DOOR_H + .5, DOOR_Z); vaultSign.rotation.y = -Math.PI / 2; world.add(vaultSign);
+  const vaultLock: Rect = { x0: vaultX - .15, x1: vaultX + .15, z0: DOOR_Z - DOOR_W / 2, z1: DOOR_Z + DOOR_W / 2 };
+  solids.push(vaultLock);
+  let vaultOpenedAt = -1;
+
+  const slots = createSlotMachine();
+  const slotSpot = { x: roomX(SECRET - 1) + ROOM_W / 2 - .1 - slots.footprint.depth / 2, z: -5.6 };
+  slots.group.position.set(slotSpot.x, 0, slotSpot.z);
+  slots.group.rotation.y = -Math.PI / 2; // facing into the Living Age
+  scene.add(slots.group);
+  solid(slotSpot.x, slotSpot.z, slots.footprint.depth, slots.footprint.width);
+
+  // The Avengers lounge: casino tables in front of the photo, played with slot-machine coins.
+  const casino = createCasinoTables();
+  const tables: Record<CasinoGame, { x: number; z: number }> = {
+    roulette: { x: roomX(SECRET) - 2.3, z: 1.0 },
+    blackjack: { x: roomX(SECRET) + 2.4, z: .8 },
+  };
+  casino.roulette.position.set(tables.roulette.x, 0, tables.roulette.z);
+  casino.blackjack.position.set(tables.blackjack.x, 0, tables.blackjack.z);
+  scene.add(casino.group);
+  solid(tables.roulette.x, tables.roulette.z, casino.footprint.roulette.width, casino.footprint.roulette.depth);
+  solid(tables.blackjack.x, tables.blackjack.z + casino.footprint.blackjack.depth / 2 - .05, casino.footprint.blackjack.width, casino.footprint.blackjack.depth);
+  [-.55, .55].forEach((dx) => casino.stool(casino.roulette, dx, .95));
+  [-.8, -.27, .27, .8].forEach((dx) => casino.stool(casino.blackjack, dx, Math.sqrt(1.25 * 1.25 - dx * dx)));
+  const tableLight = new THREE.SpotLight("#ffe6c4", 26, 12, .95, .7, 1.2);
+  tableLight.position.set(roomX(SECRET), SECRET_H - .2, 3.4); tableLight.target.position.set(roomX(SECRET), .8, 1.0);
+  scene.add(tableLight, tableLight.target);
+
 
   /* Exhibits --------------------------------------------------------- */
   const items: Item[] = [];
@@ -615,15 +762,20 @@ export function createMuseum(root: HTMLElement, options: {
   };
 
   /* First-person walker ---------------------------------------------- */
-  const BOUNDS: Rect = { x0: roomX(0) - ROOM_W / 2, x1: roomX(GALLERIES.length - 1) + ROOM_W / 2, z0: ROOM_BACK, z1: ROOM_FRONT };
+  const BOUNDS: Rect = { x0: roomX(0) - ROOM_W / 2, x1: roomX(SECRET) + ROOM_W / 2, z0: ROOM_BACK, z1: ROOM_FRONT };
   const blocked = (x: number, z: number) =>
     x < BOUNDS.x0 + PLAYER_R || x > BOUNDS.x1 - PLAYER_R || z < BOUNDS.z0 + PLAYER_R || z > BOUNDS.z1 - PLAYER_R ||
     solids.some((r) => x > r.x0 - PLAYER_R && x < r.x1 + PLAYER_R && z > r.z0 - PLAYER_R && z < r.z1 + PLAYER_R);
   const roomAt = (x: number, z: number) => {
     if (z < ROOM_BACK || z > ROOM_FRONT) return -1;
-    return GALLERIES.findIndex((_, i) => Math.abs(x - roomX(i)) <= ROOM_W / 2);
+    for (let i = 0; i <= SECRET; i++) if (Math.abs(x - roomX(i)) <= ROOM_W / 2) return i;
+    return -1;
   };
-  const nearestRoom = (x: number) => GALLERIES.reduce((best, _, i) => Math.abs(x - roomX(i)) < Math.abs(x - roomX(best)) ? i : best, 0);
+  const nearestRoom = (x: number) => {
+    let best = 0;
+    for (let i = 1; i <= SECRET; i++) if (Math.abs(x - roomX(i)) < Math.abs(x - roomX(best))) best = i;
+    return best;
+  };
   const lookAt = (from: THREE.Vector3, to: THREE.Vector3) => {
     const dir = to.clone().sub(from);
     return { yaw: Math.atan2(-dir.x, -dir.z), pitch: Math.atan2(dir.y, Math.hypot(dir.x, dir.z)) };
@@ -697,6 +849,48 @@ export function createMuseum(root: HTMLElement, options: {
     autoWalk = null; player.velocity.set(0, 0);
   };
 
+  // Standing in front of the slot machine (it faces west, into the Living Age).
+  const slotPose = (): Pose => {
+    const position = new THREE.Vector3(slotSpot.x - 1.5, EYE, slotSpot.z);
+    return { position, ...lookAt(position, new THREE.Vector3(slotSpot.x, 1.45, slotSpot.z)) };
+  };
+  let spinOnArrival = false;
+  const spin = (time: number) => {
+    slots.start(time, (result) => {
+      callbacks().onSlot(result);
+      if (result.jackpot && vaultOpenedAt < 0) {
+        vaultOpenedAt = time + 1.2; // let the celebration start before the door moves
+        mascot.say("JACKPOT! The vault is open, and coins are on! Try the tables in the secret room.", 8);
+        callbacks().onUnlock();
+        return;
+      }
+      if (vaultOpenedAt < 0) {
+        // Still learning: Chachou explains the goal, then cheers on the near-misses.
+        mascot.say(result.spins === 1 ? "Fill all nine boxes with 7s to open the vault. Spin again!" : "So close! Almost all 7s… spin again!", 4.5);
+        return;
+      }
+      if (result.jackpot) mascot.say(`JACKPOT AGAIN! +${result.payout} coins!`, 5);
+      else if (result.payout) mascot.say(`+${result.payout} coins!`, 3);
+    });
+  };
+  // Standing at a casino table (players sit on the round / front side, facing the photo).
+  const tablePose = (game: CasinoGame): Pose => {
+    const { x, z } = tables[game];
+    const position = new THREE.Vector3(x, EYE, z + (game === "roulette" ? 1.75 : 2.05));
+    return { position, ...lookAt(position, new THREE.Vector3(x, .85, z + .2)) };
+  };
+  let gameOnArrival: CasinoGame | null = null;
+  const operateTable = (game: CasinoGame) => {
+    if (player.position.distanceTo(tablePose(game).position) > .6) { guideTo(tablePose(game)); gameOnArrival = game; callbacks().onDeselect(); }
+    else callbacks().onCasino(game);
+  };
+  /** Clicking the machine: walk up to it first, then spin. */
+  const operateSlots = () => {
+    if (slots.isSpinning()) return;
+    if (player.position.distanceTo(slotPose().position) > .5) { guideTo(slotPose()); spinOnArrival = true; callbacks().onDeselect(); }
+    else spin(timer.getElapsed());
+  };
+
   let autoWalk: THREE.Vector3 | null = null;
   const keys = new Set<string>();
   const MOVE_KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "ShiftLeft", "ShiftRight"];
@@ -758,6 +952,9 @@ export function createMuseum(root: HTMLElement, options: {
     if (!wasClick || guide.active) return;
     aim(event);
     if (mascot.hit(raycaster)) { callbacks().onMascot(); return; }
+    if (slots.hit(raycaster)) { callbacks().onMove(); operateSlots(); return; }
+    const table = casino.hit(raycaster);
+    if (table) { callbacks().onMove(); operateTable(table); return; }
     const item = pick();
     if (item) { callbacks().onSelect(item.exhibit.id); return; }
     const floor = raycaster.intersectObjects(walkable, false)[0];
@@ -783,7 +980,28 @@ export function createMuseum(root: HTMLElement, options: {
       return;
     }
     aim(event);
-    if (mascot.hit(raycaster)) { canvas.style.cursor = "pointer"; if (label) label.style.opacity = "0"; return; }
+    const overMascot = mascot.hit(raycaster);
+    mascot.hover(overMascot);
+    if (overMascot) { canvas.style.cursor = "pointer"; if (label) label.style.opacity = "0"; return; }
+    if (slots.hit(raycaster)) {
+      canvas.style.cursor = "pointer";
+      if (!label) return;
+      label.textContent = vaultOpenedAt >= 0 ? "Tomorrow Jackpot · spin to win coins" : "Tomorrow Jackpot · spin to open the vault";
+      label.dataset.era = "projected"; label.style.opacity = "1";
+      const rect = root.getBoundingClientRect();
+      label.style.transform = `translate(${event.clientX - rect.left + 16}px, ${event.clientY - rect.top + 14}px)`;
+      return;
+    }
+    const table = casino.hit(raycaster);
+    if (table) {
+      canvas.style.cursor = "pointer";
+      if (!label) return;
+      label.textContent = table === "roulette" ? "American roulette · bet your coins" : "Blackjack · bet your coins";
+      label.dataset.era = "projected"; label.style.opacity = "1";
+      const rect = root.getBoundingClientRect();
+      label.style.transform = `translate(${event.clientX - rect.left + 16}px, ${event.clientY - rect.top + 14}px)`;
+      return;
+    }
     const item = pick();
     canvas.style.cursor = item ? "pointer" : "grab";
     if (!label) return;
@@ -794,7 +1012,7 @@ export function createMuseum(root: HTMLElement, options: {
     const rect = root.getBoundingClientRect();
     label.style.transform = `translate(${event.clientX - rect.left + 16}px, ${event.clientY - rect.top + 14}px)`;
   };
-  const onPointerLeave = () => { const label = tip(); if (label) label.style.opacity = "0"; };
+  const onPointerLeave = () => { mascot.hover(false); const label = tip(); if (label) label.style.opacity = "0"; };
   const onWheel = (event: WheelEvent) => {
     // The wheel narrows or widens the field of view, like leaning in to look closer.
     event.preventDefault();
@@ -814,6 +1032,7 @@ export function createMuseum(root: HTMLElement, options: {
   let raf = 0;
   let lastTravel = getView().travel.n;
   let lastGuide = getView().guide.n;
+  let lastRoulette = getView().roulette.n;
   let lastNearest: string | null = null;
   let wasActive = false;
   let lastSelected: string | null = null;
@@ -829,7 +1048,8 @@ export function createMuseum(root: HTMLElement, options: {
     applyView(state);
 
     // Requests from the HUD.
-    if (state.travel.n !== lastTravel) { lastTravel = state.travel.n; guideTo(roomPose(state.travel.room)); }
+    if (state.travel.n !== lastTravel) { lastTravel = state.travel.n; spinOnArrival = false; gameOnArrival = null; guideTo(roomPose(state.travel.room)); }
+    if (state.roulette.n !== lastRoulette) { lastRoulette = state.roulette.n; casino.spinRoulette(state.roulette.pocket, time); }
     if (state.guide.n !== lastGuide) {
       lastGuide = state.guide.n;
       const item = itemById.get(state.guide.id);
@@ -857,7 +1077,11 @@ export function createMuseum(root: HTMLElement, options: {
       player.pitch = THREE.MathUtils.lerp(THREE.MathUtils.lerp(guide.from.pitch, -.04, start), guide.to.pitch, end);
       player.position.set(position.x, EYE, position.z);
       player.bob += speed * delta * 2.4;
-      if (guide.t >= 1) { guide.active = false; player.yaw = guide.to.yaw; player.pitch = guide.to.pitch; }
+      if (guide.t >= 1) {
+        guide.active = false; player.yaw = guide.to.yaw; player.pitch = guide.to.pitch;
+        if (spinOnArrival) { spinOnArrival = false; spin(time); }
+        if (gameOnArrival) { callbacks().onCasino(gameOnArrival); gameOnArrival = null; }
+      }
     } else {
       // Keyboard: W/S or ↑/↓ walk, A/D or ←/→ step sideways, Shift runs.
       const ahead = (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0) - (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0);
@@ -921,6 +1145,18 @@ export function createMuseum(root: HTMLElement, options: {
     followSpot.intensity += ((selected ? 40 : 0) - followSpot.intensity) * .08;
 
     if (state.active && !wasActive) { wasActive = true; mascot.say("Marhba! Click me to chat.", 6); }
+    slots.update(time, delta);
+    casino.update(time);
+    if (vaultOpenedAt >= 0 && time > vaultOpenedAt && vault.userData.open !== 1) {
+      // The wheel turns, then the door slides into the wall; the doorway opens once it has cleared.
+      const t = time - vaultOpenedAt;
+      vaultWheel.rotation.x = Math.min(t, 1.2) * Math.PI * 1.5;
+      const slide = THREE.MathUtils.clamp((t - 1.2) / 2.2, 0, 1);
+      vault.position.z = DOOR_Z - ease(slide) * (DOOR_W + .05);
+      renderer.shadowMap.needsUpdate = true;
+      if (slide > .6) { const at = solids.indexOf(vaultLock); if (at >= 0) solids.splice(at, 1); }
+      if (slide >= 1) vault.userData.open = 1;
+    }
     mascot.update(delta, time);
     composer.render(delta);
     mascot.renderOverlay(renderer);
@@ -959,6 +1195,8 @@ export function createMuseum(root: HTMLElement, options: {
     canvas.removeEventListener("pointerleave", onPointerLeave);
     canvas.removeEventListener("wheel", onWheel);
     mascot.dispose();
+    slots.dispose();
+    casino.dispose();
     disposeTree(scene);
     environment.dispose(); pmrem.dispose(); draco.dispose();
     composer.dispose();

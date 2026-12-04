@@ -107,6 +107,22 @@ Do not add fields that the scene depends on. Anything presentational (gallery, e
   - Progress comes from `SceneCallbacks.onLoad(progress, label)`. `createMuseum` reports: building, compiling shaders, GLTF download progress, and the first frame. It reaches 1 only when shaders are compiled, the first frame has rendered and the models are in, or after a 15 s cap so a slow model can't block entry.
   - It never skips itself: when ready, the visitor must press "Enter the museum" (focused automatically). The loader then fades out and unmounts to free its WebGL context.
   - `Museum` sets `SceneView.active` once the visitor enters; until then keys don't walk or switch rooms. `MuseumScene` starts building after a 450 ms delay so the loader paints first, because the build blocks the main thread.
+- `app/slot-machine.ts`: "Tomorrow Jackpot", a framework-free American slot machine with three reels showing a 3×3 grid.
+  - Each reel strip has 12 symbols, with a run of three 7s. The first jackpot (nine 7s) is staged but eventual: spin 1 teaches (Chachou explains the goal), then near-misses with two reels of 7s, a 35% chance from spin 2, and certain on spin 4.
+  - That jackpot switches **coins** on (100 starter coins, held in `Museum` state, not persisted). After it, spins are free and random; each matching row or diagonal pays `PAYS` by symbol, and nine 7s pay `JACKPOT_PAY`. Every finished spin reports a `SlotResult` through `SceneCallbacks.onSlot`.
+  - Also: lever, SPIN button, chasing marquee bulbs, coin burst (`InstancedMesh`) and a small WebAudio synth.
+  - It stands in the Living Age's empty back-right corner, against the east wall. Clicking it walks the visitor up to it and spins.
+- Secret room (`SECRET = GALLERIES.length` in `museum-scene.ts`): east of the last gallery, behind a vault door in its east wall.
+  - The first jackpot opens it: the wheel turns, the door slides into the wall, the collision block is removed, and `SceneCallbacks.onUnlock` fires. `Museum` then shows a jackpot toast and adds a 4th room tab ("The Team", key `4`).
+  - The room shows `public/team/team-photo.jpg` (the team photo, unlit so its colours stay true) under "Avengers assemble! The team behind the work". Keep the photo and the quote.
+  - It is also the Avengers lounge: casino tables in front of the photo, played with the slot machine's coins (`app/casino-tables.ts` for the 3D tables, `app/casino-games.tsx` for the game panels).
+    - American roulette (0 and 00): the panel picks the pocket, then bumps `SceneView.roulette` (`{ pocket, n }`) so the 3D wheel and ball land on it. Pays 1:1 outside bets, 17:1 on 0/00, 35:1 on a number.
+    - Blackjack: four-deck shoe, pays 3:2, dealer stands on 17, double down allowed.
+    - Clicking a table walks the visitor to it, then `SceneCallbacks.onCasino(game)` opens the panel. The coin counter shows in the HUD once coins are on.
+  - `roomAt`/`nearestRoom`/`BOUNDS` include it, so routes and the room tab work there. Not a gallery: no exhibits, not in `GALLERIES`.
+- `app/mascot-voice.ts`: Chachou's WebAudio voice: `babble(text)` (a chirp per syllable), `giggle()`, `footstep()`. It's unlocked on the first user gesture (`armVoice`).
+  - The mascot babbles when a bubble appears; repeated "Follow me!" refreshes are silent, and speech synthesis still says "Follow me". It pitter-patters while walking, and on hover it grows ×1.18 and says "Click me!".
+  - The chat babbles each reply.
 - `app/globals.css`: HUD styling and responsive layouts, at 850px and 560px.
 - `app/layout.tsx`: site metadata and fonts.
 - `public/models/ingenuity-mars-helicopter.glb`: NASA's Ingenuity model (credit "NASA/JPL-Caltech", from science.nasa.gov/3d-resources; no NASA endorsement implied), used by `exhibit-011`.
